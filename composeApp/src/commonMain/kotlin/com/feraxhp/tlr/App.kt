@@ -1,102 +1,96 @@
 package com.feraxhp.tlr
 
-import androidx.compose.animation.core.*
-import androidx.compose.foundation.Image
-import androidx.compose.foundation.layout.*
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.rotate
-import androidx.compose.ui.graphics.ColorFilter
-import androidx.compose.ui.platform.LocalUriHandler
-import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
-import tlr.composeapp.generated.resources.*
-import com.feraxhp.tlr.theme.AppTheme
-import com.feraxhp.tlr.theme.LocalThemeIsDark
-import kotlinx.coroutines.isActive
-import org.jetbrains.compose.resources.Font
-import org.jetbrains.compose.resources.stringResource
-import org.jetbrains.compose.resources.vectorResource
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.feraxhp.ktheme.DynamicTheme
+import com.feraxhp.ktheme.LocalThemeSettings
+import com.feraxhp.tlr.ui.components.BalanceCard
+import com.feraxhp.tlr.viewModel.ReadVM
+import com.feraxhp.tlr.viewModel.UiState
 import org.jetbrains.compose.ui.tooling.preview.Preview
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Preview
 @Composable
-internal fun App() = AppTheme {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .windowInsetsPadding(WindowInsets.safeDrawing)
-            .padding(16.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        Text(
-            text = stringResource(Res.string.cyclone),
-            fontFamily = FontFamily(Font(Res.font.IndieFlower_Regular)),
-            style = MaterialTheme.typography.displayLarge
-        )
+internal fun App(readVM: ReadVM = viewModel()) = DynamicTheme {
+    val dts = LocalThemeSettings.current
+    val theme = dts!!.theme.collectAsState()
 
-        var isRotating by remember { mutableStateOf(false) }
+    val uiState by readVM.uiState.collectAsStateWithLifecycle()
+    val totalSteps by readVM.totalSteps.collectAsStateWithLifecycle()
 
-        val rotate = remember { Animatable(0f) }
-        val target = 360f
-        if (isRotating) {
-            LaunchedEffect(Unit) {
-                while (isActive) {
-                    val remaining = (target - rotate.value) / target
-                    rotate.animateTo(target, animationSpec = tween((1_000 * remaining).toInt(), easing = LinearEasing))
-                    rotate.snapTo(0f)
-                }
-            }
-        }
-
-        Image(
-            modifier = Modifier
-                .size(250.dp)
-                .padding(16.dp)
-                .run { rotate(rotate.value) },
-            imageVector = vectorResource(Res.drawable.ic_cyclone),
-            colorFilter = ColorFilter.tint(MaterialTheme.colorScheme.onSurface),
-            contentDescription = null
-        )
-
-        ElevatedButton(
-            modifier = Modifier
-                .padding(horizontal = 8.dp, vertical = 4.dp)
-                .widthIn(min = 200.dp),
-            onClick = { isRotating = !isRotating },
-            content = {
-                Icon(vectorResource(Res.drawable.ic_rotate_right), contentDescription = null)
-                Spacer(Modifier.size(ButtonDefaults.IconSpacing))
-                Text(
-                    stringResource(if (isRotating) Res.string.stop else Res.string.run)
-                )
-            }
-        )
-
-        var isDark by LocalThemeIsDark.current
-        val icon = remember(isDark) {
-            if (isDark) Res.drawable.ic_light_mode
-            else Res.drawable.ic_dark_mode
-        }
-
-        ElevatedButton(
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp).widthIn(min = 200.dp),
-            onClick = { isDark = !isDark },
-            content = {
-                Icon(vectorResource(icon), contentDescription = null)
-                Spacer(Modifier.size(ButtonDefaults.IconSpacing))
-                Text(stringResource(Res.string.theme))
-            }
-        )
-
-        val uriHandler = LocalUriHandler.current
-        TextButton(
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp).widthIn(min = 200.dp),
-            onClick = { uriHandler.openUri("https://github.com/terrakok") },
+    val scroll = rememberScrollState()
+    Scaffold(
+        topBar = {
+            TopAppBar({Text("Transporte público")})
+        },
+        modifier = Modifier.fillMaxSize()
+    ) { innerPadding ->
+        Column(
+            Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .padding(top = if (uiState !is UiState.Reading) { 2.dp } else { 0.dp})
+                .verticalScroll(scroll)
         ) {
-            Text(stringResource(Res.string.open_github))
+
+
+            val animatedProgress by animateFloatAsState(
+                targetValue = {
+                    try { (uiState as UiState.Reading).percentage }
+                    catch (_: Exception) { 1f }
+                }(),
+                animationSpec = tween(durationMillis = 500, easing = LinearEasing),
+                label = "progressAnimation"
+            )
+
+            val color by animateColorAsState(
+                targetValue = if (uiState is UiState.Reading) { MaterialTheme.colorScheme.primary }
+                else { Color.Transparent },
+                animationSpec = tween(durationMillis = 500, easing = LinearEasing),
+            )
+
+            LinearProgressIndicator(
+                progress = { animatedProgress },
+                color = color ,
+                modifier = Modifier.fillMaxWidth(),
+            )
+
+
+            if (uiState is UiState.ShowBalance) {
+                BalanceCard(
+                    (uiState as UiState.ShowBalance).copy(),
+                    Modifier.padding(horizontal = 24.dp)
+                        .fillMaxWidth()
+                )
+                Spacer(Modifier.height(16.dp))
+            }
         }
     }
+
+
 }

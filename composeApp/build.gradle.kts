@@ -55,6 +55,7 @@ kotlin {
             implementation(libs.multiplatformSettings)
             implementation(libs.room.runtime)
             implementation(libs.kstore)
+            implementation(libs.ktheme)
         }
 
         commonTest.dependencies {
@@ -92,7 +93,7 @@ android {
     compileSdk = 36
 
     defaultConfig {
-        minSdk = 23
+        minSdk = 26
         targetSdk = 36
 
         applicationId = "com.feraxhp.tlr.androidApp"
