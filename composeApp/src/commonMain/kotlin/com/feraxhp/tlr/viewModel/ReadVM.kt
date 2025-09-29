@@ -2,6 +2,8 @@ package com.feraxhp.tlr.viewModel
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import co.touchlab.kermit.Logger
+import com.feraxhp.tlr.data.ReadDatabase
 import com.feraxhp.tlr.data.entities.Balance
 import com.feraxhp.tlr.data.entities.BalanceResult
 import kotlinx.coroutines.delay
@@ -12,7 +14,7 @@ import kotlinx.coroutines.launch
 
 
 sealed class UiState {
-    class Idle() : UiState()
+    data class Idle(val balance: Balance? = null) : UiState()
     data class Reading(val percentage: Float, val message: String) : UiState()
     data class Error(val message: String) : UiState()
     data class ShowBalance(val balance: Balance) : UiState()
@@ -20,6 +22,9 @@ sealed class UiState {
 
 class ReadVM() : ViewModel() {
     companion object { private const val TAG = "ReadVM" }
+
+    var database: ReadDatabase? = null
+        private set
 
     private val _uiState: MutableStateFlow<UiState> = MutableStateFlow(UiState.Idle())
     val uiState: StateFlow<UiState> = _uiState.asStateFlow()
@@ -40,17 +45,46 @@ class ReadVM() : ViewModel() {
     }
 
     fun finish(balance: BalanceResult) {
-        if (balance.success) _uiState.value = UiState.ShowBalance(balance.toBalance())
+        if (balance.success) {
+            val balance = balance.toBalance()
+            _uiState.value = UiState.ShowBalance(balance)
+            this.launch {
+                database?.let{
+                    val last = it.balanceDao().getLast()
+
+                    if (last != null && last.isMergeable(balance)) {
+                        it.balanceDao().delete(last)
+                    }
+
+                    Logger.i("Insertando balance", tag = "Database")
+
+                    it.balanceDao().insert(balance)
+                }
+            }
+        }
         else  {
             _uiState.value = UiState.Error(balance.error!!)
             this.launch {
                 delay(2 * 1000)
-                _uiState.value = UiState.Idle()
+                _uiState.value = UiState.Idle(database?.balanceDao()?.getLast())
             }
         }
     }
 
     fun launch(block: suspend (vm: ReadVM) -> Unit) {
         this.viewModelScope.launch { block(this@ReadVM) }
+    }
+
+    fun initDatabase(database: ReadDatabase) {
+        this.database = database
+
+        Logger.i("Iniciando database", tag = "Database")
+        this.launch {
+            if (_uiState.value is UiState.Idle) {
+                _uiState.value = UiState.Idle(database.balanceDao().getLast())
+
+                Logger.i("Modo idle", tag = "Database")
+            }
+        }
     }
 }

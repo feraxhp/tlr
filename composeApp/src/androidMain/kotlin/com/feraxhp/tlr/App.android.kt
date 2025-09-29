@@ -11,8 +11,9 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.LaunchedEffect
-import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.feraxhp.tlr.data.ReadDatabase
+import com.feraxhp.tlr.data.getReadDatabase
 import com.feraxhp.tlr.reader.TuLlaveReader
 import com.feraxhp.tlr.viewModel.ReadVM
 
@@ -20,16 +21,19 @@ import com.feraxhp.tlr.viewModel.ReadVM
 class AppActivity : ComponentActivity() {
     private var nfcAdapter: NfcAdapter? = null
     private lateinit var readVM: ReadVM
+    private lateinit var database: ReadDatabase
 
     @SuppressLint("CoroutineCreationDuringComposition")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
         nfcAdapter = NfcAdapter.getDefaultAdapter(this)
+        database = getReadDatabase(this)
 
         enableEdgeToEdge()
         setContent {
             readVM = viewModel<ReadVM>()
+            readVM.initDatabase(database)
             App(readVM)
 
             LaunchedEffect(key1 = true)

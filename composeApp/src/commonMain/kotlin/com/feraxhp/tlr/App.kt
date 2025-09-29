@@ -89,8 +89,20 @@ internal fun App(readVM: ReadVM = viewModel()) = DynamicTheme {
                 )
                 Spacer(Modifier.height(16.dp))
             }
+
+            if (uiState is UiState.Idle) {
+                val balance = (uiState as UiState.Idle).copy().balance
+
+                balance?.let {
+                    BalanceCard(
+                        it,
+                        Modifier.padding(horizontal = 24.dp)
+                            .fillMaxWidth()
+                    )
+                }
+                Spacer(Modifier.height(16.dp))
+
+            }
         }
     }
-
-
 }

@@ -63,6 +63,7 @@ kotlin {
             implementation(libs.charts)
             implementation(libs.kotlinx.datetime)
             implementation(libs.colormath)
+            implementation(libs.androidx.sqlite.bundled)
         }
 
         commonTest.dependencies {

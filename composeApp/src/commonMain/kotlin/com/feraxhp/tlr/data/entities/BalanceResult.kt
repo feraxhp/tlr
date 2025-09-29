@@ -1,6 +1,7 @@
 package com.feraxhp.tlr.data.entities
 
 import androidx.room.Entity
+import com.feraxhp.tlr.utils.isLessThan
 import kotlin.time.Clock
 import kotlin.time.ExperimentalTime
 
@@ -23,10 +24,20 @@ data class BalanceResult(
     }
 }
 
-@Entity(tableName = "Balance")
+@Entity(
+    tableName = "Balance",
+    primaryKeys = ["cardNumber", "time"]
+)
 data class Balance(
     val time: Long,
     val type: String,
     val balance: Int,
     val cardNumber: String,
-)
+){
+    fun isMergeable(balance: Balance): Boolean {
+        return  this.time.isLessThan(balance.time) &&
+                this.type == balance.type &&
+                this.balance == balance.balance &&
+                this.cardNumber == balance.cardNumber
+    }
+}

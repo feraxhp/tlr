@@ -70,3 +70,15 @@ fun Long.toDistance(): Distance {
 private fun Int.toTwoDigits(): String {
     return this.toString().padStart(2, '0')
 }
+
+@OptIn(ExperimentalTime::class)
+fun Long.isLessThan(time: Long, duration: Duration = Duration.parse("PT10M")): Boolean {
+    val instant1 = Instant.fromEpochMilliseconds(this)
+    val instant2 = Instant.fromEpochMilliseconds(time)
+
+    var diff = instant2 - instant1
+    if (diff >= Duration.ZERO && diff <= duration) return true
+
+    diff = instant1 - instant2
+    return diff >= Duration.ZERO && diff <= duration
+}
