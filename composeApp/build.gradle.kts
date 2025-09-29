@@ -1,6 +1,9 @@
+@file:OptIn(ExperimentalKotlinGradlePluginApi::class)
+
 import org.jetbrains.compose.ExperimentalComposeLibrary
 import org.jetbrains.compose.desktop.application.dsl.TargetFormat
 import org.jetbrains.compose.reload.gradle.ComposeHotRun
+import org.jetbrains.kotlin.gradle.ExperimentalKotlinGradlePluginApi
 import org.jetbrains.kotlin.gradle.plugin.KotlinSourceSetTree
 
 plugins {
@@ -56,6 +59,10 @@ kotlin {
             implementation(libs.room.runtime)
             implementation(libs.kstore)
             implementation(libs.ktheme)
+            implementation(libs.material.icons.extended)
+            implementation(libs.charts)
+            implementation(libs.kotlinx.datetime)
+            implementation(libs.colormath)
         }
 
         commonTest.dependencies {

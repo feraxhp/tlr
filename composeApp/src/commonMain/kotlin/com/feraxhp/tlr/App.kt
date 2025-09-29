@@ -83,7 +83,7 @@ internal fun App(readVM: ReadVM = viewModel()) = DynamicTheme {
 
             if (uiState is UiState.ShowBalance) {
                 BalanceCard(
-                    (uiState as UiState.ShowBalance).copy(),
+                    (uiState as UiState.ShowBalance).copy().balance,
                     Modifier.padding(horizontal = 24.dp)
                         .fillMaxWidth()
                 )

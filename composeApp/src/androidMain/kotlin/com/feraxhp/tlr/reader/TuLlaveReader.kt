@@ -4,7 +4,7 @@ package com.feraxhp.tlr.reader
 import android.nfc.Tag
 import android.nfc.tech.IsoDep
 import android.util.Log
-import com.feraxhp.tlr.data.BalanceResult
+import com.feraxhp.tlr.data.entities.BalanceResult
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -19,7 +19,7 @@ const val STEPS = 6;
 class TuLlaveReader {
 
     companion object {
-        private const val TAG = "TuLlaveReader"
+        private const val TAG = "Tu Llave"
 
         // APDU commands -> TuLlave
         private val SELECT_TULLAVE_CMD = byteArrayOf(
@@ -34,7 +34,7 @@ class TuLlaveReader {
         )
 
         private val READ_BALANCE_CMD = byteArrayOf(
-            0x90.toByte(), // CLA: TuLlave Class
+            0x90.toByte(), // CLA: Tu Llave Class
             0x4c.toByte(), // INS: Balance read command
             0x00.toByte(), // P1: param 1
             0x00.toByte(), // P2: param 2
@@ -67,7 +67,8 @@ class TuLlaveReader {
             Log.e(TAG, "No IsoDep NFC tag")
             return@withContext BalanceResult(
                 success = false,
-                error = "The card is not TuLlave"
+                type = TAG,
+                error = "The card is not TuLlave",
             )
         }
 
@@ -84,6 +85,7 @@ class TuLlaveReader {
             if (selectResponse == null || selectResponse.isEmpty()) {
                 return@withContext BalanceResult(
                     success = false,
+                    type = TAG,
                     error = "No response received from SELECT command"
                 )
             }
@@ -93,6 +95,7 @@ class TuLlaveReader {
                 Log.e(TAG, "SELECT failed. Response: ${selectResponse.toHexString()}")
                 return@withContext BalanceResult(
                     success = false,
+                    type = TAG,
                     error = "The card is not a valid TuLLave"
                 )
             }
@@ -113,6 +116,7 @@ class TuLlaveReader {
             if (balanceResponse == null || balanceResponse.size < 6) {
                 return@withContext BalanceResult(
                     success = false,
+                    type = TAG,
                     error = "The balance response is malformed"
                 )
             }
@@ -126,6 +130,7 @@ class TuLlaveReader {
 
             return@withContext BalanceResult(
                 success = true,
+                type = TAG,
                 balance = balance,
                 cardNumber = cardNumber
             )
@@ -134,12 +139,14 @@ class TuLlaveReader {
             Log.e(TAG, "Communication error NFC", e)
             return@withContext BalanceResult(
                 success = false,
+                type = TAG,
                 error = "Communication error: ${e.message}"
             )
         } catch (e: Exception) {
             Log.e(TAG, "Unexpected error", e)
             return@withContext BalanceResult(
                 success = false,
+                type = TAG,
                 error = "Unexpected error: ${e.message}"
             )
         } finally {

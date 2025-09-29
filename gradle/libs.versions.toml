@@ -1,5 +1,7 @@
 [versions]
 
+charts = "2.0.0"
+colormath = "3.6.1"
 kotlin = "2.2.20"
 compose = "1.9.0"
 agp = "8.10.0"
@@ -8,8 +10,10 @@ androidx-uiTest = "1.8.1"
 hotReload = "1.0.0-beta07"
 kermit = "2.0.8"
 kotlinx-coroutines = "1.10.2"
+kotlinxDatetime = "0.7.1"
 ktor = "3.3.0"
 androidx-lifecycle = "2.9.3"
+materialIconsExtended = "1.7.3"
 voyager = "1.1.0-beta03"
 kotlinx-serialization = "1.9.0"
 multiplatformSettings = "1.3.0"
@@ -20,6 +24,9 @@ ktheme = "0.0.3"
 
 [libraries]
 
+charts = { module = "io.github.dautovicharis:charts", version.ref = "charts" }
+colormath = { module = "com.github.ajalt.colormath:colormath", version.ref = "colormath" }
+kotlinx-datetime = { module = "org.jetbrains.kotlinx:kotlinx-datetime", version.ref = "kotlinxDatetime" }
 ktheme = { module = "com.feraxhp.ktheme:ktheme-compose", version.ref = "ktheme" }
 androidx-activityCompose = { module = "androidx.activity:activity-compose", version.ref = "androidx-activityCompose" }
 androidx-uitest-testManifest = { module = "androidx.compose.ui:ui-test-manifest", version.ref = "androidx-uiTest" }
@@ -41,6 +48,7 @@ ktor-client-curl = { module = "io.ktor:ktor-client-curl", version.ref = "ktor" }
 ktor-client-winhttp = { module = "io.ktor:ktor-client-winhttp", version.ref = "ktor" }
 androidx-lifecycle-viewmodel = { module = "org.jetbrains.androidx.lifecycle:lifecycle-viewmodel-compose", version.ref = "androidx-lifecycle" }
 androidx-lifecycle-runtime = { module = "org.jetbrains.androidx.lifecycle:lifecycle-runtime-compose", version.ref = "androidx-lifecycle" }
+material-icons-extended = { module = "org.jetbrains.compose.material:material-icons-extended", version.ref = "materialIconsExtended" }
 voyager-navigator = { module = "cafe.adriel.voyager:voyager-navigator", version.ref = "voyager" }
 kotlinx-serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version.ref = "kotlinx-serialization" }
 multiplatformSettings = { module = "com.russhwolf:multiplatform-settings-no-arg", version.ref = "multiplatformSettings" }
