@@ -120,7 +120,7 @@ fun BalanceCard(balance: Balance, modifier: Modifier = Modifier) {
                                 .clickable(enabled = true) {
                                     scope.launch {
                                         clipboard.setClipEntry(
-                                            getClipboard(balance.cardNumber)
+                                            getClipEntry(balance.cardNumber)
                                         )
                                     }
                                 }
@@ -165,4 +165,4 @@ fun String.pretty(sep: String, dec: Int): String {
     return this.reversed().chunked(dec).joinToString(sep).reversed()
 }
 
-internal expect fun getClipboard(string: String): ClipEntry
+internal expect fun getClipEntry(string: String): ClipEntry
