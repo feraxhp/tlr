@@ -2,6 +2,7 @@ package com.feraxhp.tlr.ui.components
 
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -25,11 +26,14 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.ClipEntry
+import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.feraxhp.tlr.data.entities.Balance
@@ -37,10 +41,13 @@ import com.feraxhp.tlr.utils.Distance
 import com.feraxhp.tlr.utils.adjustContrast
 import com.feraxhp.tlr.utils.toDistance
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 
 @Composable
 fun BalanceCard(balance: Balance, modifier: Modifier = Modifier) {
+    val clipboard = LocalClipboard.current
+    val scope = rememberCoroutineScope()
     val isDark = isSystemInDarkTheme()
     val primary = MaterialTheme.colorScheme.primaryContainer
     var distance by remember { mutableStateOf(balance.time.toDistance()) }
@@ -110,6 +117,13 @@ fun BalanceCard(balance: Balance, modifier: Modifier = Modifier) {
                             contentDescription = "Card Icon",
                             tint = MaterialTheme.colorScheme.onPrimary,
                             modifier = Modifier.size(24.dp)
+                                .clickable(enabled = true) {
+                                    scope.launch {
+                                        clipboard.setClipEntry(
+                                            getClipboard(balance.cardNumber)
+                                        )
+                                    }
+                                }
                         )
                     }
                     Spacer(modifier = Modifier.width(8.dp))
@@ -150,3 +164,5 @@ fun Int.pretty(sep: String = ".", dec: Int = 3): String {
 fun String.pretty(sep: String, dec: Int): String {
     return this.reversed().chunked(dec).joinToString(sep).reversed()
 }
+
+internal expect fun getClipboard(string: String): ClipEntry

@@ -100,8 +100,8 @@ internal fun App(readVM: ReadVM = viewModel()) = DynamicTheme {
                             .fillMaxWidth()
                     )
                 }
-                Spacer(Modifier.height(16.dp))
 
+                Spacer(Modifier.height(16.dp))
             }
         }
     }
