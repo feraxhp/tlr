@@ -21,6 +21,9 @@ interface BalanceDao {
     @Query("SELECT * FROM Balance ORDER BY time DESC LIMIT 1")
     suspend fun getLast(): Balance?
 
+    @Query("SELECT * FROM Balance ORDER BY time DESC LIMIT 1")
+    fun getLastAsFlow(): Flow<Balance?>
+
     @Query("SELECT * FROM Balance")
     fun getAll(): Flow<List<Balance>>
 

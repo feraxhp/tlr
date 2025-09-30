@@ -6,25 +6,28 @@ import co.touchlab.kermit.Logger
 import com.feraxhp.tlr.data.ReadDatabase
 import com.feraxhp.tlr.data.entities.Balance
 import com.feraxhp.tlr.data.entities.BalanceResult
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
 
 sealed class UiState {
-    data class Idle(val balance: Balance? = null) : UiState()
+    class Idle() : UiState()
     data class Reading(val percentage: Float, val message: String) : UiState()
     data class Error(val message: String) : UiState()
-    data class ShowBalance(val balance: Balance) : UiState()
 }
 
 class ReadVM() : ViewModel() {
     companion object { private const val TAG = "ReadVM" }
 
-    var database: ReadDatabase? = null
-        private set
+    private val _database = MutableStateFlow<ReadDatabase?>(null)
+    private val database: ReadDatabase? get() = _database.value
 
     private val _uiState: MutableStateFlow<UiState> = MutableStateFlow(UiState.Idle())
     val uiState: StateFlow<UiState> = _uiState.asStateFlow()
@@ -34,6 +37,15 @@ class ReadVM() : ViewModel() {
 
     private val _totalSteps: MutableStateFlow<Float> = MutableStateFlow(1f)
     val totalSteps: StateFlow<Float> = _totalSteps.asStateFlow()
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val balance: StateFlow<Balance?> = _database.flatMapLatest { db ->
+        db?.balanceDao()?.getLastAsFlow() ?: MutableStateFlow<Balance?>(null)
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue = null
+    )
 
     fun setProgress(percentage: Float, message: String) {
         if (
@@ -47,7 +59,7 @@ class ReadVM() : ViewModel() {
     fun finish(balance: BalanceResult) {
         if (balance.success) {
             val balance = balance.toBalance()
-            _uiState.value = UiState.ShowBalance(balance)
+            _uiState.value = UiState.Idle()
             this.launch {
                 database?.let{
                     val last = it.balanceDao().getLast()
@@ -55,8 +67,6 @@ class ReadVM() : ViewModel() {
                     if (last != null && last.isMergeable(balance)) {
                         it.balanceDao().delete(last)
                     }
-
-                    Logger.i("Insertando balance", tag = "Database")
 
                     it.balanceDao().insert(balance)
                 }
@@ -66,7 +76,7 @@ class ReadVM() : ViewModel() {
             _uiState.value = UiState.Error(balance.error!!)
             this.launch {
                 delay(2 * 1000)
-                _uiState.value = UiState.Idle(database?.balanceDao()?.getLast())
+                _uiState.value = UiState.Idle()
             }
         }
     }
@@ -76,15 +86,10 @@ class ReadVM() : ViewModel() {
     }
 
     fun initDatabase(database: ReadDatabase) {
-        this.database = database
+        this._database.value = database
+    }
 
-        Logger.i("Iniciando database", tag = "Database")
-        this.launch {
-            if (_uiState.value is UiState.Idle) {
-                _uiState.value = UiState.Idle(database.balanceDao().getLast())
-
-                Logger.i("Modo idle", tag = "Database")
-            }
-        }
+    fun changeNfcStatus(enabled: Boolean) {
+        this._nfcStatus.value = enabled
     }
 }
