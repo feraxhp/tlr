@@ -26,6 +26,7 @@ class AppActivity : ComponentActivity() {
     private var nfcAdapter: NfcAdapter? = null
     private lateinit var readVM: ReadVM
     private lateinit var database: ReadDatabase
+
     private val nfcStateReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (intent?.action == NfcAdapter.ACTION_ADAPTER_STATE_CHANGED) {
@@ -46,7 +47,7 @@ class AppActivity : ComponentActivity() {
 
         enableEdgeToEdge()
         setContent {
-            readVM = viewModel<ReadVM>()
+            readVM = viewModel<ReadVM>(key = "readVM")
             readVM.initDatabase(database)
             App(readVM)
 
@@ -72,7 +73,11 @@ class AppActivity : ComponentActivity() {
             this, nfcStateReceiver,
             intentFilter, ContextCompat.RECEIVER_NOT_EXPORTED
         )
-        nfcAdapter?.let { readVM.changeNfcStatus(it.isEnabled) }
+        nfcAdapter?.let {
+            if (::readVM.isInitialized) {
+                readVM.changeNfcStatus(it.isEnabled)
+            }
+        }
     }
 
     override fun onPause() {
@@ -111,7 +116,7 @@ class AppActivity : ComponentActivity() {
                 tag?.let { tag ->
                     if (::readVM.isInitialized) {
                         readVM.launch { vm ->
-                        val result = TuLlaveReader().readBalance(tag) { p, m ->
+                            val result = TuLlaveReader().readBalance(tag) { p, m ->
                                 vm.setProgress(p, m)
                             }
 

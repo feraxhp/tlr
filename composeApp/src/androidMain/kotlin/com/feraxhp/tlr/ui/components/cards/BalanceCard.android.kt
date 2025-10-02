@@ -1,4 +1,4 @@
-package com.feraxhp.tlr.ui.components
+package com.feraxhp.tlr.ui.components.cards
 
 import android.content.ClipData
 import androidx.compose.ui.platform.ClipEntry

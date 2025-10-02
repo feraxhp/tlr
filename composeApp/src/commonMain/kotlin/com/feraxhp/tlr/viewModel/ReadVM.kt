@@ -2,7 +2,6 @@ package com.feraxhp.tlr.viewModel
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import co.touchlab.kermit.Logger
 import com.feraxhp.tlr.data.ReadDatabase
 import com.feraxhp.tlr.data.entities.Balance
 import com.feraxhp.tlr.data.entities.BalanceResult
@@ -15,7 +14,6 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
-
 
 sealed class UiState {
     class Idle() : UiState()
@@ -39,13 +37,14 @@ class ReadVM() : ViewModel() {
     val totalSteps: StateFlow<Float> = _totalSteps.asStateFlow()
 
     @OptIn(ExperimentalCoroutinesApi::class)
-    val balance: StateFlow<Balance?> = _database.flatMapLatest { db ->
-        db?.balanceDao()?.getLastAsFlow() ?: MutableStateFlow<Balance?>(null)
-    }.stateIn(
-        scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5000),
-        initialValue = null
-    )
+    val balance: StateFlow<Balance?>
+        get() = _database.flatMapLatest { db ->
+            db?.balanceDao()?.getLastAsFlow() ?: MutableStateFlow<Balance?>(null)
+        }.stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = null
+        )
 
     fun setProgress(percentage: Float, message: String) {
         if (
