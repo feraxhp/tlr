@@ -26,47 +26,47 @@ import com.feraxhp.tlr.ui.components.cards.ReadingCard
 import com.feraxhp.tlr.viewModel.ReadVM
 import com.feraxhp.tlr.viewModel.UiState
 
-class Home(val readVM: ReadVM): Screen {
-    @Composable
-    @OptIn(ExperimentalMaterial3Api::class)
-    override fun Content() {
-        val dts = LocalThemeSettings.current
-        val theme = dts!!.theme.collectAsState()
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun Home(readVM: ReadVM) {
+    val dts = LocalThemeSettings.current
+    val theme = dts!!.theme.collectAsState()
 
-        val uiState by readVM.uiState.collectAsStateWithLifecycle()
-        val balance by readVM.balance.collectAsStateWithLifecycle()
+    val uiState by readVM.uiState.collectAsStateWithLifecycle()
+    val init by readVM.init.collectAsStateWithLifecycle()
+    val balance by readVM.balance.collectAsStateWithLifecycle()
 
-        val scroll = rememberScrollState()
-        Scaffold(
-            topBar = {
-                TopAppBar({
-                    Text(balance?.type ?: "Transporte público")
-                })
-            },
-            modifier = Modifier.fillMaxSize()
-        ) { innerPadding ->
-            Column(
-                Modifier
-                    .fillMaxSize()
-                    .padding(innerPadding)
-                    .padding(top = 8.dp)
-                    .verticalScroll(scroll)
-            ) {
-                when (uiState) {
-                    is UiState.Idle -> if (balance != null) {
-                        ShowBalanceCard(balance!!, Modifier.fillMaxWidth())
-                    } else {
-                        EmptyCard(Modifier.fillMaxWidth())
-                    }
-                    is UiState.Error -> ErrorCard(Modifier.fillMaxWidth())
-                    is UiState.Reading -> ReadingCard(
-                        progress = {
-                            try { (uiState as UiState.Reading).percentage }
-                            catch (_: Exception) { 1f }
-                        }(),
-                        Modifier.fillMaxWidth()
-                    )
+    val scroll = rememberScrollState()
+    Scaffold(
+        topBar = {
+            TopAppBar({
+                Text(balance?.type ?: "Transporte público")
+            })
+        },
+        modifier = Modifier.fillMaxSize()
+    ) { innerPadding ->
+        Column(
+            Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .padding(top = 8.dp)
+                .verticalScroll(scroll)
+        ) {
+            when (uiState) {
+                is UiState.Idle -> if (balance != null) {
+                    ShowBalanceCard(balance!!, Modifier.fillMaxWidth())
+                } else {
+                    if (!init) EmptyCard(Modifier.fillMaxWidth())
                 }
+
+                is UiState.Error -> ErrorCard(Modifier.fillMaxWidth())
+                is UiState.Reading -> ReadingCard(
+                    progress = {
+                        try { (uiState as UiState.Reading).percentage }
+                        catch (_: Exception) { 1f }
+                    }(),
+                    Modifier.fillMaxWidth()
+                )
             }
         }
     }

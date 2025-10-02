@@ -11,7 +11,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -21,11 +21,8 @@ sealed class UiState {
     data class Error(val message: String) : UiState()
 }
 
-class ReadVM() : ViewModel() {
+class ReadVM(private val database: ReadDatabase) : ViewModel() {
     companion object { private const val TAG = "ReadVM" }
-
-    private val _database = MutableStateFlow<ReadDatabase?>(null)
-    private val database: ReadDatabase? get() = _database.value
 
     private val _uiState: MutableStateFlow<UiState> = MutableStateFlow(UiState.Idle())
     val uiState: StateFlow<UiState> = _uiState.asStateFlow()
@@ -33,18 +30,22 @@ class ReadVM() : ViewModel() {
     private val _nfcStatus: MutableStateFlow<Boolean?> = MutableStateFlow(false)
     val nfcStatus: StateFlow<Boolean?> = _nfcStatus.asStateFlow()
 
-    private val _totalSteps: MutableStateFlow<Float> = MutableStateFlow(1f)
-    val totalSteps: StateFlow<Float> = _totalSteps.asStateFlow()
+    private val _balance: MutableStateFlow<Balance?> = MutableStateFlow(null)
+    val balance: StateFlow<Balance?> = _balance.asStateFlow()
 
-    @OptIn(ExperimentalCoroutinesApi::class)
-    val balance: StateFlow<Balance?>
-        get() = _database.flatMapLatest { db ->
-            db?.balanceDao()?.getLastAsFlow() ?: MutableStateFlow<Balance?>(null)
-        }.stateIn(
-            scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(5000),
-            initialValue = null
-        )
+    private val _init: MutableStateFlow<Boolean> = MutableStateFlow(true)
+    val init: StateFlow<Boolean> = _init.asStateFlow()
+
+    init {
+        viewModelScope.launch {
+            database.balanceDao().getLastAsFlow()
+                .onStart { emit(database.balanceDao().getLast()) }
+                .collect { newBalance ->
+                    _balance.value = newBalance
+                    if (_init.value) _init.value = false
+                }
+        }
+    }
 
     fun setProgress(percentage: Float, message: String) {
         if (
@@ -60,15 +61,13 @@ class ReadVM() : ViewModel() {
             val balance = balance.toBalance()
             _uiState.value = UiState.Idle()
             this.launch {
-                database?.let{
-                    val last = it.balanceDao().getLast()
+                val last = database.balanceDao().getLast()
 
-                    if (last != null && last.isMergeable(balance)) {
-                        it.balanceDao().delete(last)
-                    }
-
-                    it.balanceDao().insert(balance)
+                if (last != null && last.isMergeable(balance)) {
+                    database.balanceDao().delete(last)
                 }
+
+                database.balanceDao().insert(balance)
             }
         }
         else  {
@@ -82,10 +81,6 @@ class ReadVM() : ViewModel() {
 
     fun launch(block: suspend (vm: ReadVM) -> Unit) {
         this.viewModelScope.launch { block(this@ReadVM) }
-    }
-
-    fun initDatabase(database: ReadDatabase) {
-        this._database.value = database
     }
 
     fun changeNfcStatus(enabled: Boolean) {

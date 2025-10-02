@@ -17,8 +17,6 @@ import org.jetbrains.compose.ui.tooling.preview.Preview
 @Composable
 internal fun App(readVM: ReadVM = viewModel()) = DynamicTheme {
     Surface(modifier = Modifier.fillMaxSize()) {
-        Navigator(
-            Home(readVM)
-        )
+        Home(readVM)
     }
 }

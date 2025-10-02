@@ -1,6 +1,7 @@
 package com.feraxhp.tlr
 
 import android.annotation.SuppressLint
+import android.app.Application
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -13,10 +14,11 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.viewModels
 import androidx.compose.runtime.LaunchedEffect
 import androidx.core.content.ContextCompat
-import androidx.lifecycle.viewmodel.compose.viewModel
-import com.feraxhp.tlr.data.ReadDatabase
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
 import com.feraxhp.tlr.data.getReadDatabase
 import com.feraxhp.tlr.reader.TuLlaveReader
 import com.feraxhp.tlr.viewModel.ReadVM
@@ -24,8 +26,7 @@ import com.feraxhp.tlr.viewModel.ReadVM
 
 class AppActivity : ComponentActivity() {
     private var nfcAdapter: NfcAdapter? = null
-    private lateinit var readVM: ReadVM
-    private lateinit var database: ReadDatabase
+    private val readVM: ReadVM by viewModels { ReadVMFactory(application) }
 
     private val nfcStateReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -33,7 +34,7 @@ class AppActivity : ComponentActivity() {
                 val state = intent.getIntExtra(NfcAdapter.EXTRA_ADAPTER_STATE, NfcAdapter.STATE_OFF)
                 val isEnabled = (state == NfcAdapter.STATE_ON)
 
-                if (::readVM.isInitialized) { readVM.changeNfcStatus(isEnabled) }
+                readVM.changeNfcStatus(isEnabled)
             }
         }
     }
@@ -43,20 +44,16 @@ class AppActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
 
         nfcAdapter = NfcAdapter.getDefaultAdapter(this)
-        database = getReadDatabase(this)
 
         enableEdgeToEdge()
         setContent {
-            readVM = viewModel<ReadVM>(key = "readVM")
-            readVM.initDatabase(database)
             App(readVM)
 
             LaunchedEffect(nfcAdapter)
             { nfcAdapter?.let { readVM.changeNfcStatus(it.isEnabled) } }
-
-            LaunchedEffect(key1 = true)
-            { this@AppActivity.handleNfcIntent(intent) }
         }
+
+        handleNfcIntent(intent)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -73,11 +70,7 @@ class AppActivity : ComponentActivity() {
             this, nfcStateReceiver,
             intentFilter, ContextCompat.RECEIVER_NOT_EXPORTED
         )
-        nfcAdapter?.let {
-            if (::readVM.isInitialized) {
-                readVM.changeNfcStatus(it.isEnabled)
-            }
-        }
+        nfcAdapter?.let { readVM.changeNfcStatus(it.isEnabled) }
     }
 
     override fun onPause() {
@@ -114,18 +107,28 @@ class AppActivity : ComponentActivity() {
                 }
 
                 tag?.let { tag ->
-                    if (::readVM.isInitialized) {
-                        readVM.launch { vm ->
-                            val result = TuLlaveReader().readBalance(tag) { p, m ->
-                                vm.setProgress(p, m)
-                            }
-
-                            readVM.finish(result)
+                    readVM.launch { vm ->
+                        val result = TuLlaveReader().readBalance(tag) { p, m ->
+                            vm.setProgress(p, m)
                         }
+
+                        readVM.finish(result)
                     }
                 }
             }
         }
+    }
+}
+
+class ReadVMFactory(private val application: Application) : ViewModelProvider.Factory {
+    override fun <T : ViewModel> create(modelClass: Class<T>): T {
+        if (modelClass.isAssignableFrom(ReadVM::class.java)) {
+            val database = getReadDatabase(application)
+
+            @Suppress("UNCHECKED_CAST")
+            return ReadVM(database) as T
+        }
+        throw IllegalArgumentException("Unknown ViewModel class")
     }
 }
 
