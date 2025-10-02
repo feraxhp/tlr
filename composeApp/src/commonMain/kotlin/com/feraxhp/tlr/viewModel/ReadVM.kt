@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import com.feraxhp.tlr.data.ReadDatabase
 import com.feraxhp.tlr.data.entities.Balance
 import com.feraxhp.tlr.data.entities.BalanceResult
+import com.feraxhp.tlr.reader.ReadTransaction
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -36,6 +37,9 @@ class ReadVM(private val database: ReadDatabase) : ViewModel() {
     private val _init: MutableStateFlow<Boolean> = MutableStateFlow(true)
     val init: StateFlow<Boolean> = _init.asStateFlow()
 
+    private val _transactionHistory: MutableStateFlow<List<ReadTransaction>> = MutableStateFlow(emptyList())
+    val transactionHistory: StateFlow<List<ReadTransaction>> = _transactionHistory.asStateFlow()
+
     init {
         viewModelScope.launch {
             database.balanceDao().getLastAsFlow()
@@ -56,9 +60,11 @@ class ReadVM(private val database: ReadDatabase) : ViewModel() {
         _uiState.value = UiState.Reading(percentage, message)
     }
 
-    fun finish(balance: BalanceResult) {
-        if (balance.success) {
-            val balance = balance.toBalance()
+    fun finish(balance_: BalanceResult) {
+        if (balance_.success) {
+            val balance = balance_.toBalance()
+            if (balance_.transactionHistory != null) _transactionHistory.value = balance_.transactionHistory
+
             _uiState.value = UiState.Idle()
             this.launch {
                 val last = database.balanceDao().getLast()
@@ -71,7 +77,7 @@ class ReadVM(private val database: ReadDatabase) : ViewModel() {
             }
         }
         else  {
-            _uiState.value = UiState.Error(balance.error!!)
+            _uiState.value = UiState.Error(balance_.error!!)
             this.launch {
                 delay(2 * 1000)
                 _uiState.value = UiState.Idle()

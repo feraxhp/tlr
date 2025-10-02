@@ -1,6 +1,7 @@
 package com.feraxhp.tlr.data.entities
 
 import androidx.room.Entity
+import com.feraxhp.tlr.reader.ReadTransaction
 import com.feraxhp.tlr.utils.isLessThan
 import kotlin.time.Clock
 import kotlin.time.ExperimentalTime
@@ -12,6 +13,7 @@ data class BalanceResult(
     val error: String? = null,
     val balance: Int? = null,
     val cardNumber: String? = null,
+    val transactionHistory:  List<ReadTransaction>? = null,
 ) {
     @OptIn(ExperimentalTime::class)
     fun toBalance(): Balance {

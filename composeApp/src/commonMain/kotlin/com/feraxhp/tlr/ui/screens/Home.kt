@@ -23,6 +23,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import cafe.adriel.voyager.core.screen.Screen
 import com.feraxhp.ktheme.LocalThemeSettings
 import com.feraxhp.tlr.data.entities.BalanceResult
+import com.feraxhp.tlr.ui.components.Transaction
 import com.feraxhp.tlr.ui.components.cards.EmptyCard
 import com.feraxhp.tlr.ui.components.cards.ShowBalanceCard
 import com.feraxhp.tlr.ui.components.cards.ErrorCard
@@ -39,6 +40,7 @@ fun Home(readVM: ReadVM) {
     val uiState by readVM.uiState.collectAsStateWithLifecycle()
     val init by readVM.init.collectAsStateWithLifecycle()
     val balance by readVM.balance.collectAsStateWithLifecycle()
+    val transactionHistory by readVM.transactionHistory.collectAsStateWithLifecycle()
 
     val scroll = rememberScrollState()
     Scaffold(
@@ -58,7 +60,6 @@ fun Home(readVM: ReadVM) {
                 .fillMaxSize()
                 .padding(innerPadding)
                 .padding(top = 8.dp)
-                .verticalScroll(scroll)
         ) {
             when (uiState) {
                 is UiState.Idle -> if (balance != null) {
@@ -76,6 +77,7 @@ fun Home(readVM: ReadVM) {
                     modifier = Modifier.fillMaxWidth()
                 )
             }
+            Transaction(transactionHistory)
         }
     }
 }

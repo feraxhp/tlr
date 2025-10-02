@@ -1,6 +1,5 @@
 package com.feraxhp.tlr.reader
 
-
 import android.nfc.Tag
 import android.nfc.tech.IsoDep
 import android.util.Log
@@ -10,11 +9,31 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import java.io.IOException
 
+const val STEPS = 7
 
-const val STEPS = 6;
+enum class TuLlaveTransactionType(val rawValue: Byte) {
+    BUS_TRAVEL(0x01),
+    CARD_RELOAD(0x02),
+    CARD_RELOAD_CANCELLED(0x04),
+    UNKNOWN(0xFF.toByte());
+
+    companion object {
+        fun fromRawValue(value: Byte) = entries.firstOrNull { it.rawValue == value } ?: UNKNOWN
+    }
+}
+
+fun match(tuLlaveTransactionType: TuLlaveTransactionType): TransactionType {
+    return when (tuLlaveTransactionType) {
+        TuLlaveTransactionType.BUS_TRAVEL -> TransactionType.BUS_TRAVEL
+        TuLlaveTransactionType.CARD_RELOAD -> TransactionType.CARD_RELOAD
+        TuLlaveTransactionType.CARD_RELOAD_CANCELLED -> TransactionType.CARD_RELOAD_CANCELLED
+        else -> TransactionType.UNKNOWN
+    }
+}
+
 
 /**
- * Class to Read the Balance of TuLlave cards
+ * Class to Read the Balance and Transaction History of TuLlave cards
  */
 class TuLlaveReader {
 
@@ -41,17 +60,30 @@ class TuLlaveReader {
             0x04.toByte()  // Le: Expected response length
         )
 
+        // Comando APDU para leer el historial de transacciones
+        // P1 (índice 2) se modificará en tiempo de ejecución para cada transacción (1 a 10)
+        private val READ_HISTORY_CMD = byteArrayOf(
+            0x00.toByte(), // CLA
+            0xb2.toByte(), // INS: READ RECORD
+            0x00.toByte(), // P1: Record number (0x01 to 0x0A) - will be set dynamically
+            0x24.toByte(), // P2: Control byte
+            0x2e.toByte()  // Le: Expected response length (46 bytes)
+        )
+
         // APDU -> Response codes
         private const val APDU_SW1_SUCCESS = 0x6f
         private const val APDU_SW_SUCCESS = 0x9000
 
         // Constants
-        private const val CARD_NUMBER_LENGTH = 16
-        private const val BALANCE_BYTES_LENGTH = 6
+        private const val CARD_NUMBER_LENGTH = 16 // 16 dígitos hexadecimales = 8 bytes
+        private const val BALANCE_BYTES_LENGTH = 4 // Saldo principal son 4 bytes
+        private const val TRANSACTION_BALANCE_COST_LENGTH = 3 // Saldo/costo en transacción son 3 bytes
+        private const val TULLAVE_TIME_BYTES_LEN = 7 // Fecha y hora de transacción son 7 bytes
+        private const val MAX_TRANSACTIONS = 10 // Número máximo de transacciones a leer
     }
 
     /**
-     * Read balance
+     * Read balance and transaction history
      *
      * @param tag NFC tag detected
      * @param onProgress Callback to report progress
@@ -73,13 +105,13 @@ class TuLlaveReader {
         }
 
         try {
-            onProgress(3f/STEPS, "Connecting")
+            onProgress(1f/STEPS, "Connecting")
             isoDep.connect()
             Log.d(TAG, "Connected to IsoDep card")
 
             delay(200) // Stabilize connection
 
-            onProgress(4f/STEPS, "Selecting Aplication TuLlave...")
+            onProgress(2f/STEPS, "Selecting Application TuLlave...")
             val selectResponse = sendAPDUCommand(isoDep, SELECT_TULLAVE_CMD)
 
             if (selectResponse == null || selectResponse.isEmpty()) {
@@ -102,18 +134,18 @@ class TuLlaveReader {
 
             Log.d(TAG, "SELECT succeed: ${selectResponse.toHexString()}")
 
-            // Step 2: Get card number
-            onProgress(5f/STEPS, "Reading card number...")
+            // Step: Get card number
+            onProgress(3f/STEPS, "Reading card number...")
             val cardNumber = extractCardNumber(selectResponse)
             Log.d(TAG, "Card number: $cardNumber")
 
-            delay(200) // Stabilize connection
+            delay(200) // Pausa entre comandos
 
-            // step 3: Read balance
-            onProgress(6f/STEPS, "Reading balance...")
+            // Step: Read balance
+            onProgress(4f/STEPS, "Reading balance...")
             val balanceResponse = sendAPDUCommand(isoDep, READ_BALANCE_CMD)
 
-            if (balanceResponse == null || balanceResponse.size < 6) {
+            if (balanceResponse == null || balanceResponse.size < 6) { // 4 bytes de datos + 2 de SW
                 return@withContext BalanceResult(
                     success = false,
                     type = TAG,
@@ -123,16 +155,56 @@ class TuLlaveReader {
 
             Log.d(TAG, "Balance response: ${balanceResponse.toHexString()}")
 
-            // step 4: Process balance
+            // Step: Process balance
             val balance = processBalanceResponse(balanceResponse)
 
             Log.d(TAG, "Balance: $balance COP")
+
+            delay(200) // Pausa entre comandos
+
+            // Step: Read transaction history
+            onProgress(5f/STEPS, "Reading transaction history (1/10)...")
+            val transactionHistory = mutableListOf<ReadTransaction>()
+            val historyCmd = READ_HISTORY_CMD.copyOf() // Copia para modificar P1
+
+            for (i in 1..MAX_TRANSACTIONS) {
+                historyCmd[2] = i.toByte() // Establecer P1 = número de registro (1 a 10)
+                onProgress(5f/STEPS + (i.toFloat() / MAX_TRANSACTIONS) * (1f/STEPS), "Reading transaction history ($i/$MAX_TRANSACTIONS)...")
+                val historyResponse = sendAPDUCommand(isoDep, historyCmd)
+
+                if (historyResponse == null || historyResponse.size < 48) { // 46 bytes de datos + 2 de SW
+                    Log.w(TAG, "Could not read transaction $i, response malformed or ended. Response: ${historyResponse?.toHexString()}")
+                    // No es un error crítico si algunas transacciones no se leen
+                    // break
+                } else {
+                    val statusCode = ((historyResponse[historyResponse.size - 2].toInt() and 0xFF) shl 8) or
+                            (historyResponse[historyResponse.size - 1].toInt() and 0xFF)
+
+                    if (statusCode == APDU_SW_SUCCESS) {
+                        try {
+                            val transaction = processHistoryResponse(historyResponse)
+                            transactionHistory.add(transaction)
+                            Log.d(TAG, "Transaction $i read: $transaction")
+                        } catch (e: Exception) {
+                            Log.e(TAG, "Error processing transaction $i: ${e.message}", e)
+                        }
+                    } else {
+                        Log.w(TAG, "Transaction $i failed with status code: ${statusCode.toString(16)}. Ending history read.")
+                        // Posiblemente no hay más transacciones
+                        break
+                    }
+                }
+                delay(100) // Pequeña pausa entre lecturas de transacción
+            }
+            onProgress(6f/STEPS, "Transaction history read.")
+
 
             return@withContext BalanceResult(
                 success = true,
                 type = TAG,
                 balance = balance,
-                cardNumber = cardNumber
+                cardNumber = cardNumber,
+                transactionHistory = transactionHistory
             )
 
         } catch (e: IOException) {
@@ -192,7 +264,7 @@ class TuLlaveReader {
 
     private fun processBalanceResponse(response: ByteArray): Int {
         return try {
-            if (response.size < 6) {
+            if (response.size < 6) { // 4 bytes de datos + 2 de SW
                 Log.e(TAG, "Invalid: to small response: ${response.size} bytes")
                 return -1
             }
@@ -230,6 +302,84 @@ class TuLlaveReader {
             Log.e(TAG, "Error processing balance", e)
             -1
         }
+    }
+
+    /**
+     * Procesa la respuesta de un comando READ RECORD del historial.
+     */
+    private fun processHistoryResponse(response: ByteArray): ReadTransaction {
+        if (response.size < 48) { // 46 bytes de datos + 2 de SW
+            throw IllegalArgumentException("Historial de transacción malformado: ${response.toHexString()}")
+        }
+
+        // Tipo de transacción: byte 0
+        val type = TuLlaveTransactionType.fromRawValue(response[0])
+
+        // Saldo final: bytes 3-5 (3 bytes)
+        val finalBalanceBytes = response.sliceArray(3 until 6)
+        val finalBalance = byteArrayToBigEndianInt(finalBalanceBytes)
+
+        // Costo de la transacción: bytes 11-13 (3 bytes)
+        val costBytes = response.sliceArray(11 until 14)
+        val cost = byteArrayToBigEndianInt(costBytes)
+
+        // Fecha y hora: bytes 26-32 (7 bytes)
+        val timeBytes = response.sliceArray(26 until 33)
+        val datetime = parseTuLlaveTime(timeBytes)
+
+        return ReadTransaction(datetime, match(type), finalBalance, cost)
+    }
+
+    /**
+     * Convierte un array de bytes (big-endian) a un Int.
+     * Usado para saldos y costos de transacción.
+     */
+    private fun byteArrayToBigEndianInt(bytes: ByteArray): Int {
+        if (bytes.isEmpty() || bytes.size > 4) { // Max 4 bytes for Int
+            throw IllegalArgumentException("Invalid byte array length for int conversion: ${bytes.size}")
+        }
+        var result = 0
+        for (byte in bytes) {
+            result = (result shl 8) or (byte.toInt() and 0xFF)
+        }
+        return result
+    }
+
+    /**
+     * Parsea los 7 bytes de tiempo a una estructura TuLlaveTime.
+     * Los bytes son una representación hexadecimal visual.
+     * Ejemplo: [0x20, 0x24, 0x03, 0x01, 0x10, 0x30, 0x00] -> 2024-03-01 16:30:00
+     * Esto significa que si el byte es 0x41, se lee como "41" (string hex) y se convierte a 41 (decimal).
+     * Y si los bytes son [0x20, 0x24], se leen como "2024" (string hex) y se convierte a 2024 (decimal).
+     */
+    private fun parseTuLlaveTime(timeBytes: ByteArray): ReadTime {
+        if (timeBytes.size < TULLAVE_TIME_BYTES_LEN) {
+            throw IllegalArgumentException("Tiempo de TuLlave malformado: ${timeBytes.toHexString()}")
+        }
+
+        // Helper para convertir un byte (representado como hex visual) a su valor decimal
+        // Por ejemplo, 0x41 (binario 01000001) debe interpretarse como "41" (string hex) y luego convertirse a 41 (decimal).
+        fun parseHexByteToDecimal(byte: Byte): Int {
+            // Formatear el byte como una cadena hexadecimal de dos dígitos (ej. 0x0A -> "0A", 0x41 -> "41")
+            val hexString = "%02X".format(byte)
+            // Luego, interpretar esa cadena hexadecimal como un número decimal
+            return hexString.toInt(10)
+        }
+
+        // Año: dos bytes
+        // Concatena las representaciones hexadecimales de los dos bytes (ej. 0x20, 0x24 -> "2024")
+        val yearStr = "${"%02X".format(timeBytes[0])}${"%02X".format(timeBytes[1])}"
+        // Luego, interpreta la cadena resultante "YYYY" como un número DECIMAL
+        val year = yearStr.toInt(10)
+
+        // Mes, Día, Hora, Minuto, Segundo: un byte cada uno
+        val month = parseHexByteToDecimal(timeBytes[2])
+        val day = parseHexByteToDecimal(timeBytes[3])
+        val hour = parseHexByteToDecimal(timeBytes[4])
+        val minute = parseHexByteToDecimal(timeBytes[5])
+        val second = parseHexByteToDecimal(timeBytes[6])
+
+        return ReadTime(year, month, day, hour, minute, second)
     }
 
     private fun ByteArray.toHexString(): String {
