@@ -45,7 +45,7 @@ fun Home(readVM: ReadVM) {
         topBar = {
             TopAppBar({
                 if (!init) {
-                    Text(balance?.type ?: "Transporte público")
+                    Text(balance?.type ?: "Bienvenido!!")
                 }
             })
         },
