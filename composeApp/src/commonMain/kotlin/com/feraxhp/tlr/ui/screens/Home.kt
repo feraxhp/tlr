@@ -1,5 +1,8 @@
 package com.feraxhp.tlr.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandIn
+import androidx.compose.animation.fadeIn
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -7,6 +10,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
@@ -40,11 +44,15 @@ fun Home(readVM: ReadVM) {
     Scaffold(
         topBar = {
             TopAppBar({
-                Text(balance?.type ?: "Transporte público")
+                if (!init) {
+                    Text(balance?.type ?: "Transporte público")
+                }
             })
         },
         modifier = Modifier.fillMaxSize()
     ) { innerPadding ->
+        AnimatedVisibility(visible = init){ LinearProgressIndicator(Modifier.fillMaxWidth()) }
+
         Column(
             Modifier
                 .fillMaxSize()
@@ -65,7 +73,7 @@ fun Home(readVM: ReadVM) {
                         try { (uiState as UiState.Reading).percentage }
                         catch (_: Exception) { 1f }
                     }(),
-                    Modifier.fillMaxWidth()
+                    modifier = Modifier.fillMaxWidth()
                 )
             }
         }
