@@ -113,7 +113,6 @@ class ReadVM(private val database: ReadDatabase) : ViewModel() {
 
         val start = Instant.fromEpochMilliseconds(transactions[transaction].time)
         val end = start.plus(MAX_MINUTES.minutes)
-        val rem = end.minus(Clock.System.now())
 
         if (end <= Clock.System.now()){
             _transfer.value = null
