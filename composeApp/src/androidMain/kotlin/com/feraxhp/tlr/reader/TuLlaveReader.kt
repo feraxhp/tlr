@@ -81,6 +81,10 @@ class TuLlaveReader {
         private const val TRANSACTION_BALANCE_COST_LENGTH = 3 // Saldo/costo en transacción son 3 bytes
         private const val TULLAVE_TIME_BYTES_LEN = 7 // Fecha y hora de transacción son 7 bytes
         private const val MAX_TRANSACTIONS = 10 // Número máximo de transacciones a leer
+
+        // Wait times
+        private const val SHORT_WAIT_TIME: Long = 1
+        private const val LONG_WAIT_TIME: Long = 1
     }
 
     private suspend fun connect(tag: Tag): IsoDep {
@@ -93,7 +97,7 @@ class TuLlaveReader {
         isoDep.connect()
         Log.d(TAG, "Connected to IsoDep card")
 
-        delay(200) // Stabilize connection
+        delay(LONG_WAIT_TIME) // Stabilize connection
 
         return isoDep
     }
@@ -139,7 +143,7 @@ class TuLlaveReader {
             val cardNumber = extractCardNumber(selectResponse)
             Log.d(TAG, "Card number: $cardNumber")
 
-            delay(200)
+            delay(LONG_WAIT_TIME)
 
             onProgress(4f/BALANCE_STEPS, "Reading balance...")
             val balanceResponse = sendAPDUCommand(isoDep, READ_BALANCE_CMD)
@@ -155,7 +159,7 @@ class TuLlaveReader {
             val balance = processBalanceResponse(balanceResponse)
             Log.d(TAG, "Balance: $balance COP")
 
-            delay(200)
+            delay(LONG_WAIT_TIME)
 
             onProgress(5f/BALANCE_STEPS, "Transfer history read.")
             return@withContext BalanceResult(
@@ -207,7 +211,7 @@ class TuLlaveReader {
             val cardNumber = extractCardNumber(selectResponse)
             Log.d(TAG, "Card number: $cardNumber")
 
-            delay(200) // Stabilize connection
+            delay(LONG_WAIT_TIME) // Stabilize connection
 
             // Step: Read transaction history
             onProgress(4f / TRANSACTION_STEPS, "Reading transaction history (1/10)...")
@@ -250,7 +254,7 @@ class TuLlaveReader {
                         break
                     }
                 }
-                delay(100)
+                delay(SHORT_WAIT_TIME)
             }
 
             return@withContext TransactionResult(
