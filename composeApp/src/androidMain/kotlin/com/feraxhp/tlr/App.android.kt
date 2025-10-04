@@ -21,6 +21,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import com.feraxhp.tlr.data.getReadDatabase
 import com.feraxhp.tlr.reader.TuLlaveReader
+import com.feraxhp.tlr.viewModel.ProgressType
 import com.feraxhp.tlr.viewModel.ReadVM
 
 
@@ -109,10 +110,16 @@ class AppActivity : ComponentActivity() {
                 tag?.let { tag ->
                     readVM.launch { vm ->
                         val result = TuLlaveReader().readBalance(tag) { p, m ->
-                            vm.setProgress(p, m)
+                            vm.setProgress(p, m, ProgressType.BALANCE)
                         }
 
                         readVM.finish(result)
+
+                        val transactionsResult = TuLlaveReader().readTransactions(tag) { p, m ->
+                            vm.setProgress(p, m, ProgressType.TRANSACTION)
+                        }
+
+                        readVM.finish(transactionsResult)
                     }
                 }
             }

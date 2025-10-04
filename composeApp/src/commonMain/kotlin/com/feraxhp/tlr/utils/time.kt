@@ -71,6 +71,9 @@ private fun Int.toTwoDigits(): String {
     return this.toString().padStart(2, '0')
 }
 
+/**
+ * Compara 2 tiempos en milisegundos y verifica que esten dentro de una duracion
+ */
 @OptIn(ExperimentalTime::class)
 fun Long.isLessThan(time: Long, duration: Duration = Duration.parse("PT10M")): Boolean {
     val instant1 = Instant.fromEpochMilliseconds(this)

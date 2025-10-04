@@ -12,8 +12,7 @@ data class BalanceResult(
     val type: String,
     val error: String? = null,
     val balance: Int? = null,
-    val cardNumber: String? = null,
-    val transactionHistory:  List<ReadTransaction>? = null,
+    val cardNumber: String? = null
 ) {
     @OptIn(ExperimentalTime::class)
     fun toBalance(): Balance {
