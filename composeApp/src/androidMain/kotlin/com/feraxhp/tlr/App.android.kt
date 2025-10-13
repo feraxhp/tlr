@@ -11,34 +11,32 @@ import android.nfc.NfcAdapter
 import android.nfc.Tag
 import android.os.Build
 import android.os.Bundle
+import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.launch
 import androidx.activity.viewModels
 import androidx.compose.runtime.LaunchedEffect
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.lifecycleScope
 import com.feraxhp.tlr.data.getReadDatabase
 import com.feraxhp.tlr.reader.TuLlaveReader
 import com.feraxhp.tlr.viewModel.ProgressType
 import com.feraxhp.tlr.viewModel.ReadVM
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 
 
 class AppActivity : ComponentActivity() {
     private var nfcAdapter: NfcAdapter? = null
     private val readVM: ReadVM by viewModels { ReadVMFactory(application) }
 
-    private val nfcStateReceiver = object : BroadcastReceiver() {
-        override fun onReceive(context: Context?, intent: Intent?) {
-            if (intent?.action == NfcAdapter.ACTION_ADAPTER_STATE_CHANGED) {
-                val state = intent.getIntExtra(NfcAdapter.EXTRA_ADAPTER_STATE, NfcAdapter.STATE_OFF)
-                val isEnabled = (state == NfcAdapter.STATE_ON)
-
-                readVM.changeNfcStatus(isEnabled)
-            }
-        }
-    }
+    private var nfcStatePollingJob: Job? = null
 
     @SuppressLint("CoroutineCreationDuringComposition")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -66,18 +64,32 @@ class AppActivity : ComponentActivity() {
         super.onResume()
         setupNfcForegroundDispatch()
 
-        val intentFilter = IntentFilter(NfcAdapter.ACTION_ADAPTER_STATE_CHANGED)
-        ContextCompat.registerReceiver(
-            this, nfcStateReceiver,
-            intentFilter, ContextCompat.RECEIVER_NOT_EXPORTED
-        )
-        nfcAdapter?.let { readVM.changeNfcStatus(it.isEnabled) }
+        startNfcStatePolling()
     }
 
     override fun onPause() {
         super.onPause()
         disableNfcForegroundDispatch()
-        unregisterReceiver(nfcStateReceiver)
+        stopNfcStatePolling()
+    }
+
+    private fun startNfcStatePolling() {
+        nfcStatePollingJob?.cancel()
+        nfcStatePollingJob = lifecycleScope.launch {
+            while (isActive) {
+                val isEnabled = nfcAdapter?.isEnabled ?: false
+                if (readVM.nfcStatus.value != isEnabled) {
+                    readVM.changeNfcStatus(isEnabled)
+                    Log.d("TlrActivity", "NFC state changed (detected by polling): $isEnabled")
+                }
+                delay(1000)
+            }
+        }
+    }
+
+    private fun stopNfcStatePolling() {
+        nfcStatePollingJob?.cancel()
+        nfcStatePollingJob = null
     }
 
     private fun setupNfcForegroundDispatch() {
@@ -138,4 +150,3 @@ class ReadVMFactory(private val application: Application) : ViewModelProvider.Fa
         throw IllegalArgumentException("Unknown ViewModel class")
     }
 }
-

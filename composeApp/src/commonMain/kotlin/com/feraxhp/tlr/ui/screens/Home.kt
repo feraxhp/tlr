@@ -1,6 +1,8 @@
 package com.feraxhp.tlr.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.scrollable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -20,6 +22,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.feraxhp.ktheme.LocalThemeSettings
+import com.feraxhp.tlr.ui.components.NfcCard
 import com.feraxhp.tlr.ui.components.cards.EmptyCard
 import com.feraxhp.tlr.ui.components.cards.ShowBalanceCard
 import com.feraxhp.tlr.ui.components.cards.ErrorCard
@@ -41,6 +44,8 @@ fun Home(readVM: ReadVM) {
     val init by readVM.init.collectAsStateWithLifecycle()
     val balance by readVM.balance.collectAsStateWithLifecycle()
     val transfer by readVM.transfer.collectAsStateWithLifecycle()
+    val nfc by readVM.nfcStatus.collectAsStateWithLifecycle()
+
 
     val scroll = rememberScrollState()
     Scaffold(
@@ -60,7 +65,12 @@ fun Home(readVM: ReadVM) {
                 .fillMaxSize()
                 .padding(innerPadding)
                 .padding(top = 8.dp)
+                .scrollable(scroll, Orientation.Vertical)
         ) {
+            AnimatedVisibility(!nfc) {
+                NfcCard(Modifier.padding(horizontal = 16.dp))
+                Spacer(Modifier.height(8.dp))
+            }
             when (balanceState) {
                 is BalanceReadState.Idle -> if (balance != null) {
                     ShowBalanceCard(balance!!, Modifier.fillMaxWidth())

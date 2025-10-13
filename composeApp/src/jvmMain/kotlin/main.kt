@@ -2,8 +2,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
+import com.feraxhp.tlr.Preview
 import java.awt.Dimension
-import com.feraxhp.tlr.App
 
 fun main() = application {
     Window(
@@ -12,7 +12,7 @@ fun main() = application {
         onCloseRequest = ::exitApplication,
     ) {
         window.minimumSize = Dimension(350, 600)
-        App()
+        Preview()
     }
 }
 

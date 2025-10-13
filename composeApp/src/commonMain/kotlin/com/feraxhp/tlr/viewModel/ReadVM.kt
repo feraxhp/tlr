@@ -65,8 +65,8 @@ class ReadVM(private val database: ReadDatabase) : ViewModel() {
     private val _transactionReadState: MutableStateFlow<TransactionReadState> = MutableStateFlow(TransactionReadState.Idle())
     val transactionReadState: StateFlow<TransactionReadState> = _transactionReadState.asStateFlow()
 
-    private val _nfcStatus: MutableStateFlow<Boolean?> = MutableStateFlow(false)
-    val nfcStatus: StateFlow<Boolean?> = _nfcStatus.asStateFlow()
+    private val _nfcStatus: MutableStateFlow<Boolean> = MutableStateFlow(false)
+    val nfcStatus: StateFlow<Boolean> = _nfcStatus.asStateFlow()
 
     private val _balance: MutableStateFlow<Balance?> = MutableStateFlow(null)
     val balance: StateFlow<Balance?> = _balance.asStateFlow()
