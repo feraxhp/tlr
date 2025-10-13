@@ -12,12 +12,12 @@
           android:pathData="M45,75L355,75A20,20 0,0 1,375 95L375,305A20,20 0,0 1,355 325L45,325A20,20 0,0 1,25 305L25,95A20,20 0,0 1,45 75z"/>
       <path
           android:pathData="M120,200m-150,0a150,150 0,1 1,300 0a150,150 0,1 1,-300 0"
-          android:fillColor="#000000"/>
+          android:fillColor="#4CAF50"/>
     </group>
     <path
         android:pathData="M45,75L355,75A20,20 0,0 1,375 95L375,305A20,20 0,0 1,355 325L45,325A20,20 0,0 1,25 305L25,95A20,20 0,0 1,45 75z"
-        android:strokeWidth="4"
+        android:strokeWidth="8"
         android:fillColor="#00000000"
-        android:strokeColor="#000000"/>
+        android:strokeColor="#4CAF50"/>
   </group>
 </vector>

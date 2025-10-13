@@ -41,7 +41,6 @@ fun Home(readVM: ReadVM) {
 
     val balanceState by readVM.balanceReadState.collectAsStateWithLifecycle()
     val transactionState by readVM.transactionReadState.collectAsStateWithLifecycle()
-    val init by readVM.init.collectAsStateWithLifecycle()
     val balance by readVM.balance.collectAsStateWithLifecycle()
     val transfer by readVM.transfer.collectAsStateWithLifecycle()
     val nfc by readVM.nfcStatus.collectAsStateWithLifecycle()
@@ -50,16 +49,10 @@ fun Home(readVM: ReadVM) {
     val scroll = rememberScrollState()
     Scaffold(
         topBar = {
-            TopAppBar({
-                if (!init) {
-                    Text(balance?.type ?: "Bienvenido!!")
-                }
-            })
+            TopAppBar({ Text(balance?.type ?: "Bienvenido!!") })
         },
         modifier = Modifier.fillMaxSize()
     ) { innerPadding ->
-        AnimatedVisibility(visible = init){ LinearProgressIndicator(Modifier.fillMaxWidth()) }
-
         Column(
             Modifier
                 .fillMaxSize()
@@ -75,7 +68,7 @@ fun Home(readVM: ReadVM) {
                 is BalanceReadState.Idle -> if (balance != null) {
                     ShowBalanceCard(balance!!, Modifier.fillMaxWidth())
                 } else {
-                    if (!init) EmptyCard(Modifier.fillMaxWidth())
+                    EmptyCard(Modifier.fillMaxWidth())
                 }
 
                 is BalanceReadState.Error -> ErrorCard(Modifier.fillMaxWidth())

@@ -27,6 +27,7 @@ import com.feraxhp.tlr.reader.TuLlaveReader
 import com.feraxhp.tlr.viewModel.ProgressType
 import com.feraxhp.tlr.viewModel.ReadVM
 import android.provider.Settings
+import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -42,6 +43,9 @@ class AppActivity : ComponentActivity() {
     @SuppressLint("CoroutineCreationDuringComposition")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        installSplashScreen().apply {
+            setKeepOnScreenCondition { !readVM.init.value }
+        }
 
         nfcAdapter = NfcAdapter.getDefaultAdapter(this)
         readVM.turnNFCOnCallback = { OpenNFCConfig() };
