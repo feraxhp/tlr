@@ -53,7 +53,7 @@ fun TransferChip(transfer: Transfer, modifier: Modifier = Modifier) {
     var remaining by remember { mutableStateOf(Duration.ZERO) };
 
     LaunchedEffect(transfer) {
-        while (true) {
+        while (remaining >= (-1).seconds) {
             val now = Clock.System.now()
             val end = transfer.end
 
@@ -87,82 +87,84 @@ fun TransferChip(transfer: Transfer, modifier: Modifier = Modifier) {
         }
     }
 
-    Column(modifier = modifier)
-    {
+    if (remaining > 0.seconds) {
+        Column(modifier = modifier)
+        {
 
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(vertical = 16.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = "Tiempo de transbordo",
-                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)
-            )
             Row(
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(
-                    imageVector = Icons.Default.MultipleStop,
-                    contentDescription = "transfer"
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    text = "${transfer.remaining}/${transfer.max}",
-                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)
-                )
-            }
-        }
-
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
-            colors = CardDefaults.cardColors().copy(containerColor = MaterialTheme.colorScheme.surface)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(16.dp),
+                modifier = Modifier.fillMaxWidth().padding(vertical = 16.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column {
-                    Text(
-                        text = "Inicio: ${transfer.start.format(format)}"
+                Text(
+                    text = "Tiempo de transbordo",
+                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)
+                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.MultipleStop,
+                        contentDescription = "transfer"
                     )
+                    Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = "Fin: ${transfer.end.format(format)}"
+                        text = "${transfer.remaining}/${transfer.max}",
+                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)
+                    )
+                }
+            }
+
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+                colors = CardDefaults.cardColors()
+                    .copy(containerColor = MaterialTheme.colorScheme.surface)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(16.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column {
+                        Text(
+                            text = "Inicio: ${transfer.start.format(format)}"
+                        )
+                        Text(
+                            text = "Fin: ${transfer.end.format(format)}"
+                        )
+                    }
+
+                    Text(
+                        text = "${remaining.pretty()} restantes",
+                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)
                     )
                 }
 
-                Text(
-                    text = "${remaining.pretty()} restantes",
-                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)
+                Spacer(modifier = Modifier.height(8.dp))
+
+                LinearProgressIndicator(
+                    progress = { progression.coerceIn(0f, 1f) },
+                    color = primary,
+                    trackColor = primary.copy(.05f),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(8.dp)
+                        .padding(horizontal = 16.dp)
                 )
+                Spacer(modifier = Modifier.height(8.dp))
+
+                Text(
+                    modifier = Modifier.align(Alignment.End).padding(end = 16.dp),
+                    text = label,
+                    color = primary
+                )
+
+
+                Spacer(modifier = Modifier.height(16.dp))
             }
-
-            Spacer(modifier = Modifier.height(8.dp))
-
-            LinearProgressIndicator(
-                progress = { progression.coerceIn(0f, 1f) },
-                color = primary,
-                trackColor = primary.copy(.05f),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(8.dp)
-                    .padding(horizontal = 16.dp)
-            )
-            Spacer(modifier = Modifier.height(8.dp))
-
-            Text(
-                modifier = Modifier.align(Alignment.End).padding(end = 16.dp)
-                ,
-                text = label,
-                color = primary
-            )
-
-
-            Spacer(modifier = Modifier.height(16.dp))
         }
-    }
+    } else { NoTransferCard(modifier = modifier) }
 }
 
 private fun Duration.pretty(): String {
