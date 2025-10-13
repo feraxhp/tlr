@@ -68,7 +68,7 @@ fun Home(readVM: ReadVM) {
                 .scrollable(scroll, Orientation.Vertical)
         ) {
             AnimatedVisibility(!nfc) {
-                NfcCard(Modifier.padding(horizontal = 16.dp))
+                NfcCard(Modifier.padding(horizontal = 16.dp), readVM.turnNFCOnCallback)
                 Spacer(Modifier.height(8.dp))
             }
             when (balanceState) {

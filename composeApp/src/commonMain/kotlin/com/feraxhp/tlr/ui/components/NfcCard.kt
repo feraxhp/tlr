@@ -24,7 +24,7 @@ import androidx.compose.ui.unit.dp
 
 
 @Composable
-fun NfcCard(modifier: Modifier = Modifier) {
+fun NfcCard(modifier: Modifier = Modifier, onClick: () -> Unit = {}) {
     val containerColor = MaterialTheme.colorScheme.secondaryContainer
     val contentColor = MaterialTheme.colorScheme.onSecondaryContainer
 
@@ -34,7 +34,7 @@ fun NfcCard(modifier: Modifier = Modifier) {
             .clickable(
                 interactionSource = null,
                 indication = null,
-                onClick = { turnNfcOn() }
+                onClick = onClick
             )
             .clip(MaterialTheme.shapes.small)
             .background(contentColor)
@@ -73,5 +73,3 @@ fun NfcCard(modifier: Modifier = Modifier) {
         }
     }
 }
-
-internal expect fun turnNfcOn()

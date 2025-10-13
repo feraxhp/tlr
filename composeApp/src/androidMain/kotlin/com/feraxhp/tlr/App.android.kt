@@ -26,6 +26,7 @@ import com.feraxhp.tlr.data.getReadDatabase
 import com.feraxhp.tlr.reader.TuLlaveReader
 import com.feraxhp.tlr.viewModel.ProgressType
 import com.feraxhp.tlr.viewModel.ReadVM
+import android.provider.Settings
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -43,6 +44,7 @@ class AppActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
 
         nfcAdapter = NfcAdapter.getDefaultAdapter(this)
+        readVM.turnNFCOnCallback = { OpenNFCConfig() };
 
         enableEdgeToEdge()
         setContent {
@@ -73,6 +75,10 @@ class AppActivity : ComponentActivity() {
         stopNfcStatePolling()
     }
 
+    private fun OpenNFCConfig() {
+        val intent = Intent(Settings.ACTION_NFC_SETTINGS)
+        this.startActivity(intent)
+    }
     private fun startNfcStatePolling() {
         nfcStatePollingJob?.cancel()
         nfcStatePollingJob = lifecycleScope.launch {

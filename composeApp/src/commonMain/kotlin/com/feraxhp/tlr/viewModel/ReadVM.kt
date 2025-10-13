@@ -77,6 +77,8 @@ class ReadVM(private val database: ReadDatabase) : ViewModel() {
     private val _transfer: MutableStateFlow<Transfer?> = MutableStateFlow(null)
     val transfer: StateFlow<Transfer?> = _transfer.asStateFlow()
 
+    var turnNFCOnCallback: () -> Unit = {}
+
     init {
         viewModelScope.launch {
             database.balanceDao().getLastAsFlow()
