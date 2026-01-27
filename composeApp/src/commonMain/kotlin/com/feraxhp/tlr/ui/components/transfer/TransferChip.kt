@@ -45,8 +45,12 @@ import kotlin.time.ExperimentalTime
 @OptIn(ExperimentalTime::class)
 @Composable
 fun TransferChip(transfer: Transfer, modifier: Modifier = Modifier) {
-    val format: DateTimeFormat<DateTimeComponents> = remember { DateTimeComponents.Format {
+    val hourFormat: DateTimeFormat<DateTimeComponents> = remember { DateTimeComponents.Format {
         hour(); char(':'); minute()
+    }}
+
+    val dayFormat: DateTimeFormat<DateTimeComponents> = remember { DateTimeComponents.Format {
+        year(); char('/'); monthNumber(); char('/'); day(); char(' ');hour(); char(':'); minute()
     }}
 
     var progression by remember { mutableFloatStateOf(0f) };
@@ -72,7 +76,7 @@ fun TransferChip(transfer: Transfer, modifier: Modifier = Modifier) {
             progression > 0.7f -> if (isDark) Color(0xff2bb301).adjustContrast(backColor) else Color(0xff2bb301)
             progression > 0.5f -> if (isDark) Color(0xff5ea323).adjustContrast(backColor) else Color(0xff5ea323)
             progression > 0.2f -> if (isDark) Color(0xffd0ec51).adjustContrast(backColor) else Color(0xffbcb300)
-            progression <= 0f -> if (isDark) Color.LightGray else Color.DarkGray
+            // progression > 0f -> if (isDark) Color.LightGray else Color.DarkGray
             else -> Color.Red.adjustContrast(backColor)
         }
     }
@@ -87,7 +91,7 @@ fun TransferChip(transfer: Transfer, modifier: Modifier = Modifier) {
         }
     }
 
-    if (remaining > 0.seconds) {
+//    if (remaining > 0.seconds) {
         Column(modifier = modifier)
         {
 
@@ -110,6 +114,11 @@ fun TransferChip(transfer: Transfer, modifier: Modifier = Modifier) {
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
                         text = "${transfer.remaining}/${transfer.max}",
+                        color = when (transfer.remaining) {
+                            2 -> Color.Unspecified
+                            0 -> Color.Red.adjustContrast(backColor)
+                            else -> if (isDark) Color(0xffd0ec51).adjustContrast(backColor) else Color(0xffbcb300)
+                        },
                         style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)
                     )
                 }
@@ -127,16 +136,27 @@ fun TransferChip(transfer: Transfer, modifier: Modifier = Modifier) {
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column {
-                        Text(
-                            text = "Inicio: ${transfer.start.format(format)}"
-                        )
-                        Text(
-                            text = "Fin: ${transfer.end.format(format)}"
-                        )
+                        if (remaining > 0.seconds) {
+                            Text(
+                                text = "Inicio: ${transfer.start.format(hourFormat)}"
+                            )
+                            Text(
+                                text = "Fin: ${transfer.end.format(hourFormat)}"
+                            )
+                        }
+                        else {
+                            Text(
+                                text = "Finalizó el:"
+                            )
+                            Text(
+                                text = transfer.end.format(dayFormat),
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
                     }
 
                     Text(
-                        text = "${remaining.pretty()} restantes",
+                        text = if (remaining > 0.seconds)  "${remaining.pretty()} restantes" else "Finalizó",
                         style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)
                     )
                 }
@@ -164,7 +184,7 @@ fun TransferChip(transfer: Transfer, modifier: Modifier = Modifier) {
                 Spacer(modifier = Modifier.height(16.dp))
             }
         }
-    } else { NoTransferCard(modifier = modifier) }
+//    } else { NoTransferCard(modifier = modifier) }
 }
 
 private fun Duration.pretty(): String {

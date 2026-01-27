@@ -73,7 +73,8 @@ fun ShowBalanceCard(balance: Balance, modifier: Modifier = Modifier) {
     Card(
         modifier = modifier.heightIn(min = 290.dp).padding(horizontal = 16.dp).padding(top = 8.dp, bottom = 16.dp),
         shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = primary)
+        colors = CardDefaults.cardColors(containerColor = primary),
+        elevation = CardDefaults.cardElevation(defaultElevation = 5.dp)
     ) {
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,

@@ -97,7 +97,7 @@ internal fun Preview() = DynamicTheme {
                     com.feraxhp.tlr.viewModel.Transfer(
                         start = init,
                         end = init.plus(125.minutes),
-                        remaining = 1,
+                        remaining = 0,
                         max = 2
                     )
                 }

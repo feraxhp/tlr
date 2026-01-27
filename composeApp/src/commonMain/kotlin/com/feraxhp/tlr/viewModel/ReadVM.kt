@@ -12,13 +12,18 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.last
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.launch
+import kotlin.math.max
 import kotlin.time.Clock
+import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.ExperimentalTime
@@ -102,24 +107,16 @@ class ReadVM(private val database: ReadDatabase) : ViewModel() {
 
     @OptIn(ExperimentalTime::class)
     private fun setTransfer(transactions: List<Transaction>) {
-        val transaction = transactions.indexOfFirst { it.cost > TRANSFER_VALUE }
-        val remaining = MAX_TRANSFERS - transaction
+        val transaction = transactions.indexOfFirst { it.cost > TRANSFER_VALUE };
+        val remaining = max(MAX_TRANSFERS - transaction, 0)
 
-        if (
-            transaction == -1 ||
-            remaining <= 0
-        ) {
+        if (transaction == -1) {
             _transfer.value = null
             return
         }
 
-        val start = Instant.fromEpochMilliseconds(transactions[transaction].time)
+        val start = Instant.fromEpochMilliseconds(transactions[transaction].time) - 5.hours;
         val end = start.plus(MAX_MINUTES.minutes)
-
-        if (end <= Clock.System.now()){
-            _transfer.value = null
-            return
-        }
 
         _transfer.value = Transfer (
             start = start,
