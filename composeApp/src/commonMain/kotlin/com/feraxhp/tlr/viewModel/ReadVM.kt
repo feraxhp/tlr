@@ -115,7 +115,7 @@ class ReadVM(private val database: ReadDatabase) : ViewModel() {
             return
         }
 
-        val start = Instant.fromEpochMilliseconds(transactions[transaction].time) - 5.hours;
+        val start = Instant.fromEpochMilliseconds(transactions[transaction].time);
         val end = start.plus(MAX_MINUTES.minutes)
 
         _transfer.value = Transfer (

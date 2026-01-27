@@ -38,6 +38,7 @@ import kotlinx.datetime.format.DateTimeFormat
 import kotlinx.datetime.format.char
 import kotlin.time.Clock
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.ExperimentalTime
 
@@ -138,10 +139,10 @@ fun TransferChip(transfer: Transfer, modifier: Modifier = Modifier) {
                     Column {
                         if (remaining > 0.seconds) {
                             Text(
-                                text = "Inicio: ${transfer.start.format(hourFormat)}"
+                                text = "Inicio: ${(transfer.start - 5.hours).format(hourFormat)}"
                             )
                             Text(
-                                text = "Fin: ${transfer.end.format(hourFormat)}"
+                                text = "Fin: ${(transfer.end - 5.hours).format(hourFormat)}"
                             )
                         }
                         else {
@@ -149,7 +150,7 @@ fun TransferChip(transfer: Transfer, modifier: Modifier = Modifier) {
                                 text = "Finalizó el:"
                             )
                             Text(
-                                text = transfer.end.format(dayFormat),
+                                text = (transfer.end - 5.hours).format(dayFormat),
                                 fontWeight = FontWeight.Bold
                             )
                         }
