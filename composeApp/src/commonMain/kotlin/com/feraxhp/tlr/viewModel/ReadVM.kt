@@ -1,5 +1,6 @@
 package com.feraxhp.tlr.viewModel
 
+import androidx.compose.runtime.collectAsState
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.feraxhp.tlr.data.ReadDatabase
@@ -9,6 +10,7 @@ import com.feraxhp.tlr.data.entities.Transaction
 import com.feraxhp.tlr.reader.TransactionResult
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -176,5 +178,13 @@ class ReadVM(private val database: ReadDatabase) : ViewModel() {
 
     fun changeNfcStatus(enabled: Boolean) {
         _nfcStatus.value = enabled
+    }
+
+    fun transactions(cardNumber: String): Flow<List<Transaction>> {
+        return this.database.transactionDao().transactions(cardNumber)
+    }
+
+    fun cards(): Flow<List<String>> {
+        return this.database.balanceDao().getCardNumbers()
     }
 }

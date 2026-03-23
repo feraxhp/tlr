@@ -14,6 +14,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.key.Key.Companion.Home
 import androidx.compose.ui.unit.dp
+import cafe.adriel.voyager.navigator.Navigator
 import com.feraxhp.ktheme.DynamicTheme
 import com.feraxhp.tlr.ui.components.NfcCard
 import com.feraxhp.tlr.ui.components.transfer.NoTransferCard
@@ -29,7 +30,7 @@ import kotlin.time.ExperimentalTime
 @Composable
 internal fun App(readVM: ReadVM? = null) = DynamicTheme {
     Surface(modifier = Modifier.fillMaxSize()) {
-        if (readVM != null) Home(readVM)
+        if (readVM != null) Navigator(Home(readVM))
     }
 }
 

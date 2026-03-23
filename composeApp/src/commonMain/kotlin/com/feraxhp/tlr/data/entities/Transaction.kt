@@ -1,8 +1,6 @@
 package com.feraxhp.tlr.data.entities
 
-import androidx.compose.runtime.Composable
 import androidx.room.Entity
-import org.jetbrains.compose.ui.tooling.preview.Preview
 
 @Entity(
     tableName = "Transfer",
