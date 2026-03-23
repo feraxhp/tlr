@@ -64,6 +64,7 @@ kotlin {
             implementation(libs.kotlinx.datetime)
             implementation(libs.colormath)
             implementation(libs.androidx.sqlite.bundled)
+            implementation(libs.voyager.screen)
         }
 
         commonTest.dependencies {

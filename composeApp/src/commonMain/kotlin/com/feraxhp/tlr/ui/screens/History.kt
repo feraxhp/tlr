@@ -36,6 +36,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import cafe.adriel.voyager.core.screen.Screen
 import cafe.adriel.voyager.navigator.LocalNavigator
 import cafe.adriel.voyager.navigator.currentOrThrow
+import com.feraxhp.tlr.animations.LocalTransitionManager
+import com.feraxhp.tlr.animations.TransitionType
 import com.feraxhp.tlr.data.entities.Transaction
 import com.feraxhp.tlr.ui.components.history.HistoryChip
 import com.feraxhp.tlr.viewModel.BalanceReadState
@@ -47,6 +49,9 @@ class History() : Screen {
     override fun Content() {
         val navigator = LocalNavigator.currentOrThrow;
         val readVM = LocalReadVM.current;
+
+        val transition = LocalTransitionManager.current;
+
 
         val cards by readVM.cards().collectAsStateWithLifecycle(initialValue = listOf())
         val balance by readVM.balance.collectAsStateWithLifecycle()
@@ -86,7 +91,10 @@ class History() : Screen {
                             modifier = Modifier
                                 .clickable(
                                     interactionSource = MutableInteractionSource(),
-                                    onClick =  { navigator.pop() },
+                                    onClick =  {
+                                        transition.type = TransitionType.Fade
+                                        navigator.pop()
+                                    },
                                     indication = null
                                 )
                         )

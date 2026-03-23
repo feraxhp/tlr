@@ -14,6 +14,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import cafe.adriel.voyager.navigator.Navigator
 import com.feraxhp.ktheme.DynamicTheme
+import com.feraxhp.tlr.animations.LocalTransitionManager
+import com.feraxhp.tlr.animations.ScreenAnimation
+import com.feraxhp.tlr.animations.TransitionController
 import com.feraxhp.tlr.ui.components.NfcCard
 import com.feraxhp.tlr.ui.components.transfer.NoTransferCard
 import com.feraxhp.tlr.ui.components.transfer.TransferChip
@@ -28,10 +31,13 @@ import kotlin.time.ExperimentalTime
 @Preview
 @Composable
 internal fun App(readVM: ReadVM? = null) = DynamicTheme {
+    val transition = remember { TransitionController() }
     Surface(modifier = Modifier.fillMaxSize()) {
         if (readVM != null) {
             CompositionLocalProvider(LocalReadVM provides readVM) {
-                Navigator(Home())
+                CompositionLocalProvider(LocalTransitionManager provides transition) {
+                    Navigator(Home()) { navigator -> ScreenAnimation(navigator) }
+                }
             }
         }
     }
@@ -112,3 +118,4 @@ internal fun Preview() = DynamicTheme {
         }
     }
 }
+
