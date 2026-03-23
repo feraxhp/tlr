@@ -1,6 +1,6 @@
 package com.feraxhp.tlr.viewModel
 
-import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.feraxhp.tlr.data.ReadDatabase
@@ -8,7 +8,9 @@ import com.feraxhp.tlr.data.entities.Balance
 import com.feraxhp.tlr.data.entities.BalanceResult
 import com.feraxhp.tlr.data.entities.Transaction
 import com.feraxhp.tlr.reader.TransactionResult
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.IO
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -23,8 +25,8 @@ import kotlinx.coroutines.launch
 import kotlin.math.max
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
-import kotlin.time.Instant
 import kotlin.time.ExperimentalTime
+import kotlin.time.Instant
 
 enum class ProgressType {
     BALANCE,
@@ -50,6 +52,8 @@ data class Transfer  constructor(
     val remaining: Int,
     val max: Int,
 )
+
+val LocalReadVM = staticCompositionLocalOf<ReadVM> { error("ReadVM no ha sido proveído") }
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class ReadVM(private val database: ReadDatabase) : ViewModel() {
@@ -81,16 +85,16 @@ class ReadVM(private val database: ReadDatabase) : ViewModel() {
     var turnNFCOnCallback: () -> Unit = {}
 
     init {
-        viewModelScope.launch {
+        this.launch {
             database.balanceDao().getLastAsFlow()
                 .onStart { emit(database.balanceDao().getLast()) }
                 .collect { newBalance ->
                     _balance.value = newBalance
-                    if (_init.value) _init.value = false
                 }
+            if (_init.value) _init.value = false
         }
 
-        viewModelScope.launch {
+        this.launch {
             _balance
                 .map { it?.cardNumber }
                 .filterNotNull()
@@ -149,7 +153,7 @@ class ReadVM(private val database: ReadDatabase) : ViewModel() {
         }
 
         _balanceReadState.value = BalanceReadState.Error(result.error ?: "Error desconocido al leer saldo")
-        viewModelScope.launch {
+        this.launch {
             delay(2.seconds)
             _balanceReadState.value = BalanceReadState.Idle()
         }
@@ -160,20 +164,20 @@ class ReadVM(private val database: ReadDatabase) : ViewModel() {
             val transactionList = result.toTransactionList()
 
             _transactionReadState.value = TransactionReadState.Idle()
-            viewModelScope.launch {
+            this.launch {
                 database.transactionDao().insert(transactionList)
             }
             return
         }
         _transactionReadState.value = TransactionReadState.Error(result.error ?: "Error desconocido al leer historial")
-        viewModelScope.launch {
+        this.launch {
             delay(2.seconds)
             _transactionReadState.value = TransactionReadState.Idle()
         }
     }
 
     fun launch(block: suspend (vm: ReadVM) -> Unit) {
-        viewModelScope.launch { block(this@ReadVM) }
+        viewModelScope.launch(Dispatchers.IO) { block(this@ReadVM) }
     }
 
     fun changeNfcStatus(enabled: Boolean) {

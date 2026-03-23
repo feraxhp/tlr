@@ -1,7 +1,6 @@
 package com.feraxhp.tlr.ui.screens
 
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Column
@@ -13,7 +12,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Check
@@ -33,7 +31,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import cafe.adriel.voyager.core.screen.Screen
@@ -42,13 +39,14 @@ import cafe.adriel.voyager.navigator.currentOrThrow
 import com.feraxhp.tlr.data.entities.Transaction
 import com.feraxhp.tlr.ui.components.history.HistoryChip
 import com.feraxhp.tlr.viewModel.BalanceReadState
-import com.feraxhp.tlr.viewModel.ReadVM
+import com.feraxhp.tlr.viewModel.LocalReadVM
 
-class History(val readVM: ReadVM) : Screen {
+class History() : Screen {
     @OptIn(ExperimentalMaterial3Api::class)
     @Composable
     override fun Content() {
         val navigator = LocalNavigator.currentOrThrow;
+        val readVM = LocalReadVM.current;
 
         val cards by readVM.cards().collectAsStateWithLifecycle(initialValue = listOf())
         val balance by readVM.balance.collectAsStateWithLifecycle()
@@ -139,13 +137,11 @@ class History(val readVM: ReadVM) : Screen {
                             onClick = { selectedBalance = index },
                             label = { Text(cards[index].takeLast(4)) },
                             leadingIcon = {
-                                if ( index == selectedBalance ) {
-                                    Icon(
-                                        contentDescription = "selected ${cards[index]}",
-                                        imageVector = Icons.Default.Check,
-                                        modifier = Modifier.size(12.dp)
-                                    )
-                                }
+                                Icon(
+                                    contentDescription = "selected ${cards[index]}",
+                                    imageVector = if ( index == selectedBalance ) Icons.Default.Check else Icons.Default.CreditCard,
+                                    modifier = Modifier.size(12.dp)
+                                )
                             }
                         )
                         Spacer(Modifier.width(4.dp))

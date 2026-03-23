@@ -4,7 +4,6 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.scrollable
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -17,46 +16,36 @@ import androidx.compose.material.icons.filled.History
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import cafe.adriel.voyager.core.screen.Screen
 import cafe.adriel.voyager.navigator.LocalNavigator
-import cafe.adriel.voyager.navigator.Navigator
 import cafe.adriel.voyager.navigator.currentOrThrow
-import com.feraxhp.ktheme.LocalThemeSettings
 import com.feraxhp.tlr.ui.components.NfcCard
 import com.feraxhp.tlr.ui.components.cards.EmptyCard
-import com.feraxhp.tlr.ui.components.cards.ShowBalanceCard
 import com.feraxhp.tlr.ui.components.cards.ErrorCard
 import com.feraxhp.tlr.ui.components.cards.ReadingCard
-import com.feraxhp.tlr.ui.components.history.HistoryChip
+import com.feraxhp.tlr.ui.components.cards.ShowBalanceCard
 import com.feraxhp.tlr.ui.components.transfer.NoTransferCard
 import com.feraxhp.tlr.ui.components.transfer.TransferChip
-import com.feraxhp.tlr.ui.screens.History as HistoryScreen
-import com.feraxhp.tlr.viewModel.ReadVM
 import com.feraxhp.tlr.viewModel.BalanceReadState
+import com.feraxhp.tlr.viewModel.LocalReadVM
 import com.feraxhp.tlr.viewModel.TransactionReadState
+import com.feraxhp.tlr.ui.screens.History as HistoryScreen
 
 
-class Home(val readVM: ReadVM) : Screen {
+class Home() : Screen {
     @OptIn(ExperimentalMaterial3Api::class)
     @Composable
     override fun Content() {
         val navigator = LocalNavigator.currentOrThrow;
-
-        //val dts = LocalThemeSettings.current
-        //val theme = dts!!.theme.collectAsState()
+        val readVM = LocalReadVM.current;
 
         val balanceState by readVM.balanceReadState.collectAsStateWithLifecycle()
         val transactionState by readVM.transactionReadState.collectAsStateWithLifecycle()
@@ -72,7 +61,7 @@ class Home(val readVM: ReadVM) : Screen {
                     title = { Text(balance?.type ?: "Bienvenido!!") },
                     actions = {
                         IconButton(
-                            onClick = { navigator.push(HistoryScreen(readVM)) }
+                            onClick = { navigator.push(HistoryScreen()) }
                         ) {
                             Icon(
                                 imageVector = Icons.Default.History,
