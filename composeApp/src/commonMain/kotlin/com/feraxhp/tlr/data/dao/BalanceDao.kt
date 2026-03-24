@@ -27,6 +27,6 @@ interface BalanceDao {
     @Query("SELECT * FROM Balance")
     fun getAll(): Flow<List<Balance>>
 
-    @Query("SELECT cardNumber FROM Balance")
+    @Query("SELECT DISTINCT cardNumber FROM Balance")
     fun getCardNumbers(): Flow<List<String>>
 }

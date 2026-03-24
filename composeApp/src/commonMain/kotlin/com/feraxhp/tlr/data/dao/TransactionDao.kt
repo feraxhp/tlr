@@ -19,6 +19,9 @@ interface TransactionDao {
 
     @Query("SELECT * FROM `Transfer` where cardNumber = :cardNumber AND type = :type ORDER BY time DESC LIMIT 3")
     fun lastTransactions(cardNumber: String, type: TransactionType = TransactionType.BUS_TRAVEL): Flow<List<Transaction>>
+
+    @Query("SELECT * FROM `Transfer` where cardNumber = :cardNumber")
+    fun transactions(cardNumber: String): Flow<List<Transaction>>
 }
 
 
