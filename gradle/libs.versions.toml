@@ -21,7 +21,7 @@ multiplatformSettings = "1.3.0"
 room = "2.8.1"
 ksp = "2.2.20-2.0.2"
 kstore = "1.0.0"
-ktheme = "0.0.3"
+ktheme = "0.1.0"
 sqliteBundled = "2.6.1"
 
 [libraries]

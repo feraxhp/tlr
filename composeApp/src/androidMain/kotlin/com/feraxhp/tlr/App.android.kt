@@ -4,6 +4,8 @@ import android.annotation.SuppressLint
 import android.app.Application
 import android.content.Intent
 import android.nfc.NfcAdapter
+import android.nfc.Tag
+import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.util.Log
@@ -40,7 +42,7 @@ class AppActivity : ComponentActivity() {
         }
 
         nfcAdapter = NfcAdapter.getDefaultAdapter(this)
-        readVM.turnNFCOnCallback = { OpenNFCConfig() }
+        readVM.turnNFCOnCallback = { openNFCConfig() }
 
         enableEdgeToEdge()
         setContent {
@@ -50,21 +52,30 @@ class AppActivity : ComponentActivity() {
                 nfcAdapter?.let { readVM.changeNfcStatus(it.isEnabled) }
             }
         }
+
+        // Process tag immediately if app was launched via NFC intent
+        handleNfcIntent(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        // Process tag if app receives a new NFC intent while already alive
+        handleNfcIntent(intent)
     }
 
     override fun onResume() {
         super.onResume()
-        enableNfcReaderMode() // Activamos el Reader Mode al volver a la app
+        enableNfcReaderMode() // Enable Reader Mode when returning to the app
         startNfcStatePolling()
     }
 
     override fun onPause() {
         super.onPause()
-        disableNfcReaderMode() // Liberamos el sensor NFC si la app va a segundo plano
+        disableNfcReaderMode() // Release NFC sensor if app goes to background
         stopNfcStatePolling()
     }
 
-    private fun OpenNFCConfig() {
+    private fun openNFCConfig() {
         val intent = Intent(Settings.ACTION_NFC_SETTINGS)
         this.startActivity(intent)
     }
@@ -88,46 +99,69 @@ class AppActivity : ComponentActivity() {
         nfcStatePollingJob = null
     }
 
-    // --- NUEVO MANEJO DE NFC (READER MODE) ---
+    // --- NFC HANDLING (READER MODE & INTENT) ---
+
+    private fun handleNfcIntent(intent: Intent) {
+        when (intent.action) {
+            NfcAdapter.ACTION_TAG_DISCOVERED,
+            NfcAdapter.ACTION_TECH_DISCOVERED,
+            NfcAdapter.ACTION_NDEF_DISCOVERED -> {
+                val tag: Tag? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    intent.getParcelableExtra(NfcAdapter.EXTRA_TAG, Tag::class.java)
+                } else {
+                    @Suppress("DEPRECATION")
+                    intent.getParcelableExtra(NfcAdapter.EXTRA_TAG) as? Tag
+                }
+
+                tag?.let { processNfcTag(it) }
+            }
+        }
+    }
 
     private fun enableNfcReaderMode() {
         val options = Bundle()
-        // Retraso para evitar lecturas fantasmas y desactivar el sonido molesto de Android
+        // Delay to prevent ghost reads and disable the default annoying Android sound
         options.putInt(NfcAdapter.EXTRA_READER_PRESENCE_CHECK_DELAY, 250)
 
         nfcAdapter?.enableReaderMode(this, { tag ->
-            // Si ya estamos leyendo, ignoramos este nuevo evento
-            if (isReading) return@enableReaderMode
-            isReading = true
-
-            // Usamos tu ViewModel para lanzar la corrutina de lectura
-            readVM.launch { vm ->
-                try {
-                    // Instanciamos el lector UNA sola vez para esta tarjeta
-                    val reader = TuLlaveReader()
-
-                    val result = reader.readBalance(tag) { p, m ->
-                        vm.setProgress(p, m, ProgressType.BALANCE)
-                    }
-                    readVM.finish(result)
-
-                    // Pequeña pausa para que el chip de la tarjeta "respire" tras cerrar la primera conexión
-                    delay(200)
-
-                    val transactionsResult = reader.readTransactions(tag) { p, m ->
-                        vm.setProgress(p, m, ProgressType.TRANSACTION)
-                    }
-                    readVM.finish(transactionsResult)
-
-                } catch (e: Exception) {
-                    Log.e("TlrActivity", "Error de lectura general", e)
-                } finally { isReading = false }
-            }
+            processNfcTag(tag)
         }, NfcAdapter.FLAG_READER_NFC_A or NfcAdapter.FLAG_READER_SKIP_NDEF_CHECK, options)
     }
 
     private fun disableNfcReaderMode() {
         nfcAdapter?.disableReaderMode(this)
+    }
+
+    private fun processNfcTag(tag: Tag) {
+        // Ignore new event if already reading
+        if (isReading) return
+        isReading = true
+
+        // Use ViewModel to launch read coroutine
+        readVM.launch { vm ->
+            try {
+                // Instantiate reader ONCE for this card
+                val reader = TuLlaveReader()
+
+                val result = reader.readBalance(tag) { p, m ->
+                    vm.setProgress(p, m, ProgressType.BALANCE)
+                }
+                readVM.finish(result)
+
+                // Short pause to let the card chip breathe after closing the first connection
+                delay(200)
+
+                val transactionsResult = reader.readTransactions(tag) { p, m ->
+                    vm.setProgress(p, m, ProgressType.TRANSACTION)
+                }
+                readVM.finish(transactionsResult)
+
+            } catch (e: Exception) {
+                Log.e("TlrActivity", "General read error", e)
+            } finally {
+                isReading = false
+            }
+        }
     }
 }
 
