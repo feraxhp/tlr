@@ -108,7 +108,7 @@ fun HistoryChip(transaction: Transaction) {
                     style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
                 )
                 Text(
-                    text = transaction.time.toDistance().string,
+                    text = transaction.time.toDistance().string + " ⋅ " + Instant.fromEpochMilliseconds(transaction.time).format(hourFormat),
                     style = MaterialTheme.typography.bodyMedium
                 )
             }
