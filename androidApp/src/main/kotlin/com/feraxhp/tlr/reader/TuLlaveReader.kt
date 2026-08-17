@@ -10,6 +10,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import java.io.IOException
+import kotlin.time.Duration.Companion.milliseconds
 
 const val BALANCE_STEPS = 5
 const val TRANSACTION_STEPS = 6
@@ -20,17 +21,15 @@ enum class TuLlaveTransactionType(val rawValue: Byte) {
     CARD_RELOAD_CANCELLED(0x04),
     UNKNOWN(0xFF.toByte());
 
-    companion object {
-        fun fromRawValue(value: Byte) = entries.firstOrNull { it.rawValue == value } ?: UNKNOWN
+    fun toTransactionType(): TransactionType = when (this) {
+        BUS_TRAVEL -> TransactionType.BUS_TRAVEL
+        CARD_RELOAD -> TransactionType.CARD_RELOAD
+        CARD_RELOAD_CANCELLED -> TransactionType.CARD_RELOAD_CANCELLED
+        UNKNOWN -> TransactionType.UNKNOWN
     }
-}
 
-fun match(tuLlaveTransactionType: TuLlaveTransactionType): TransactionType {
-    return when (tuLlaveTransactionType) {
-        TuLlaveTransactionType.BUS_TRAVEL -> TransactionType.BUS_TRAVEL
-        TuLlaveTransactionType.CARD_RELOAD -> TransactionType.CARD_RELOAD
-        TuLlaveTransactionType.CARD_RELOAD_CANCELLED -> TransactionType.CARD_RELOAD_CANCELLED
-        else -> TransactionType.UNKNOWN
+    companion object {
+        fun fromRawValue(value: Byte) = entries.find { it.rawValue == value } ?: UNKNOWN
     }
 }
 
@@ -73,7 +72,7 @@ class TuLlaveReader {
 
         isoDep.connect()
         Log.d(TAG, "Connected to IsoDep card")
-        delay(LONG_WAIT_TIME)
+        delay(LONG_WAIT_TIME.milliseconds)
 
         return isoDep
     }
@@ -93,106 +92,109 @@ class TuLlaveReader {
         return selectResponse
     }
 
+    private suspend fun <T> runNfcSession(
+        tag: Tag,
+        totalSteps: Int,
+        onProgress: suspend (stepId: Float, message: String) -> Unit,
+        onError: (Exception) -> T,
+        block: suspend (isoDep: IsoDep, cardNumber: String) -> T
+    ): T = withContext(Dispatchers.IO) {
+        var isoDep: IsoDep? = null
+        try {
+            onProgress(1f / totalSteps, "Connecting")
+            isoDep = connect(tag)
+
+            onProgress(2f / totalSteps, "Selecting Application TuLlave...")
+            val selectResponse = getTuLlaveSelect(isoDep)
+
+            onProgress(3f / totalSteps, "Reading card number...")
+            val cardNumber = extractCardNumber(selectResponse)
+
+            delay(LONG_WAIT_TIME.milliseconds)
+            block(isoDep, cardNumber)
+        } catch (e: Exception) {
+            Log.e(TAG, "Error in NFC session", e)
+            onError(e)
+        } finally {
+            try {
+                isoDep?.close()
+            } catch (e: Exception) {
+                Log.w(TAG, "Error closing connection", e)
+            }
+        }
+    }
+
     suspend fun readBalance(
         tag: Tag,
         onProgress: suspend (stepId: Float, message: String) -> Unit = { _, _ -> }
-    ): BalanceResult = withContext(Dispatchers.IO) {
-        var isoDep: IsoDep? = null
+    ): BalanceResult = runNfcSession(
+        tag = tag,
+        totalSteps = BALANCE_STEPS,
+        onProgress = onProgress,
+        onError = { BalanceResult(success = false, type = TAG, error = it.message ?: "Unknown error") }
+    ) { isoDep, cardNumber ->
+        onProgress(4f / BALANCE_STEPS, "Reading balance...")
+        val balanceResponse = sendAPDUCommand(isoDep, READ_BALANCE_CMD)
 
-        try {
-            onProgress(1f/BALANCE_STEPS, "Connecting")
-            isoDep = connect(tag)
-
-            onProgress(2f/BALANCE_STEPS, "Selecting Application TuLlave...")
-            val selectResponse = getTuLlaveSelect(isoDep)
-
-            onProgress(3f/BALANCE_STEPS, "Reading card number...")
-            val cardNumber = extractCardNumber(selectResponse)
-
-            delay(LONG_WAIT_TIME)
-
-            onProgress(4f/BALANCE_STEPS, "Reading balance...")
-            val balanceResponse = sendAPDUCommand(isoDep, READ_BALANCE_CMD)
-
-            if (balanceResponse == null || balanceResponse.size < 6) {
-                return@withContext BalanceResult(success = false, type = TAG, error = "The balance response is malformed")
-            }
-
-            val balance = processBalanceResponse(balanceResponse)
-
-            delay(LONG_WAIT_TIME)
-            onProgress(5f/BALANCE_STEPS, "Balance read.")
-
-            return@withContext BalanceResult(success = true, type = TAG, balance = balance, cardNumber = cardNumber)
-
-        } catch (e: Exception) { // Ahora atrapará las IllegalStateException de connect() y getTuLlaveSelect()
-            Log.e(TAG, "Error in readBalance", e)
-            return@withContext BalanceResult(success = false, type = TAG, error = e.message ?: "Unknown error")
-        } finally {
-            try { isoDep?.close() } catch (e: Exception) { Log.w(TAG, "Error closing connection", e) }
+        if (balanceResponse == null || balanceResponse.size < 6) {
+            return@runNfcSession BalanceResult(
+                success = false,
+                type = TAG,
+                error = "The balance response is malformed"
+            )
         }
+
+        val balance = processBalanceResponse(balanceResponse)
+
+        delay(LONG_WAIT_TIME.milliseconds)
+        onProgress(5f / BALANCE_STEPS, "Balance read.")
+
+        BalanceResult(success = true, type = TAG, balance = balance, cardNumber = cardNumber)
     }
 
     suspend fun readTransactions(
         tag: Tag,
         onProgress: suspend (stepId: Float, message: String) -> Unit = { _, _ -> }
-    ): TransactionResult = withContext(Dispatchers.IO) {
-        var isoDep: IsoDep? = null
+    ): TransactionResult = runNfcSession(
+        tag = tag,
+        totalSteps = TRANSACTION_STEPS,
+        onProgress = onProgress,
+        onError = { TransactionResult(success = false, error = it.message ?: "Unknown error") }
+    ) { isoDep, cardNumber ->
+        onProgress(4f / TRANSACTION_STEPS, "Reading transaction history (1/10)...")
+        val transactionHistory = mutableListOf<ReadTransaction>()
+        val historyCmd = READ_HISTORY_CMD.copyOf()
 
-        try {
-            onProgress(1f / TRANSACTION_STEPS, "Connecting")
-            isoDep = connect(tag)
+        for (i in 1..MAX_TRANSACTIONS) {
+            historyCmd[2] = i.toByte()
 
-            onProgress(2f / TRANSACTION_STEPS, "Selecting Application TuLlave...")
-            val selectResponse = getTuLlaveSelect(isoDep)
+            onProgress(
+                5f / TRANSACTION_STEPS + (i.toFloat() / MAX_TRANSACTIONS) * (1f / TRANSACTION_STEPS),
+                "Reading transaction history ($i/$MAX_TRANSACTIONS)..."
+            )
 
-            onProgress(3f / TRANSACTION_STEPS, "Reading card number...")
-            val cardNumber = extractCardNumber(selectResponse)
+            val historyResponse = sendAPDUCommand(isoDep, historyCmd)
 
-            delay(LONG_WAIT_TIME)
+            if (historyResponse == null || historyResponse.size < 48) {
+                Log.w(TAG, "Could not read transaction $i, response malformed.")
+            } else {
+                val statusCode = historyResponse.sliceArray(historyResponse.size - 2 until historyResponse.size).toInt()
 
-            onProgress(4f / TRANSACTION_STEPS, "Reading transaction history (1/10)...")
-            val transactionHistory = mutableListOf<ReadTransaction>()
-            val historyCmd = READ_HISTORY_CMD.copyOf()
-
-            for (i in 1..MAX_TRANSACTIONS) {
-                historyCmd[2] = i.toByte()
-
-                onProgress(
-                    5f / TRANSACTION_STEPS + (i.toFloat() / MAX_TRANSACTIONS) * (1f / TRANSACTION_STEPS),
-                    "Reading transaction history ($i/$MAX_TRANSACTIONS)..."
-                )
-
-                val historyResponse = sendAPDUCommand(isoDep, historyCmd)
-
-                if (historyResponse == null || historyResponse.size < 48) {
-                    Log.w(TAG, "Could not read transaction $i, response malformed.")
-                } else {
-                    val statusCode = ((historyResponse[historyResponse.size - 2].toInt() and 0xFF) shl 8) or
-                            (historyResponse[historyResponse.size - 1].toInt() and 0xFF)
-
-                    if (statusCode == APDU_SW_SUCCESS) {
-                        try {
-                            val transaction = processHistoryResponse(cardNumber, historyResponse)
-                            if (transaction.datetime.year > 0) transactionHistory.add(transaction)
-                        } catch (e: Exception) {
-                            Log.e(TAG, "Error processing transaction $i", e)
-                        }
-                    } else {
-                        break
+                if (statusCode == APDU_SW_SUCCESS) {
+                    try {
+                        val transaction = processHistoryResponse(cardNumber, historyResponse)
+                        if (transaction.datetime.year > 0) transactionHistory.add(transaction)
+                    } catch (e: Exception) {
+                        Log.e(TAG, "Error processing transaction $i", e)
                     }
+                } else {
+                    break
                 }
-                delay(SHORT_WAIT_TIME)
             }
-
-            return@withContext TransactionResult(success = true, transactions = transactionHistory)
-
-        } catch (e: Exception) {
-            Log.e(TAG, "Error in readTransactions", e)
-            return@withContext TransactionResult(success = false, error = e.message ?: "Unknown error")
-        } finally {
-            try { isoDep?.close() } catch (e: Exception) { Log.w(TAG, "Error closing connection", e) }
+            delay(SHORT_WAIT_TIME.milliseconds)
         }
+
+        TransactionResult(success = true, transactions = transactionHistory)
     }
 
     private fun sendAPDUCommand(isoDep: IsoDep, command: ByteArray): ByteArray? {
@@ -210,7 +212,7 @@ class TuLlaveReader {
                 "Hidden number"
             } else {
                 val cardNumberBytes = selectResponse.sliceArray(8 until 8 + CARD_NUMBER_LENGTH / 2)
-                cardNumberBytes.toHexString().replace(" ", "")
+                cardNumberBytes.toHexString()
             }
         } catch (e: Exception) {
             "Error getting the card number"
@@ -219,45 +221,36 @@ class TuLlaveReader {
 
     private fun processBalanceResponse(response: ByteArray): Int {
         if (response.size < 6) return -1
-        val statusCode = ((response[response.size - 2].toInt() and 0xFF) shl 8) or (response[response.size - 1].toInt() and 0xFF)
+        val statusCode = response.sliceArray(response.size - 2 until response.size).toInt()
         if (statusCode != APDU_SW_SUCCESS) return -1
 
-        val balanceBytes = response.sliceArray(0 until 4)
-        var balance = 0
-        for (byte in balanceBytes) {
-            balance = (balance shl 8) or (byte.toInt() and 0xFF)
-        }
-        return balance
+        return response.sliceArray(0 until 4).toInt()
     }
 
     private fun processHistoryResponse(cardNumber: String, response: ByteArray): ReadTransaction {
         if (response.size < 48) throw IllegalArgumentException("Historial malformado")
 
         val type = TuLlaveTransactionType.fromRawValue(response[0])
-        val finalBalance = byteArrayToBigEndianInt(response.sliceArray(3 until 6))
-        val cost = byteArrayToBigEndianInt(response.sliceArray(11 until 14))
+        val finalBalance = response.sliceArray(3 until 6).toInt()
+        val cost = response.sliceArray(11 until 14).toInt()
         val datetime = parseTuLlaveTime(response.sliceArray(26 until 33))
 
-        return ReadTransaction(cardNumber, datetime, match(type), finalBalance, cost)
+        return ReadTransaction(cardNumber, datetime, type.toTransactionType(), finalBalance, cost)
     }
 
-    private fun byteArrayToBigEndianInt(bytes: ByteArray): Int {
+    private fun ByteArray.toInt(bigEndian: Boolean = true): Int {
         var result = 0
+        val bytes = if (bigEndian) this else reversedArray()
         for (byte in bytes) {
             result = (result shl 8) or (byte.toInt() and 0xFF)
         }
         return result
     }
 
-    /**
-     * Convierte un byte BCD puro a un entero decimal de forma segura.
-     * Retorna 0 si detecta bytes corruptos (A-F).
-     */
-    private fun bcdToDecimal(bcd: Byte): Int {
-        val high = (bcd.toInt() shr 4) and 0x0F
-        val low = bcd.toInt() and 0x0F
-        if (high > 9 || low > 9) return 0 // Evita excepciones si hay datos basura (Ej: 0xFF)
-        return (high * 10) + low
+    private fun Byte.bcdToDecimal(): Int {
+        val high = (toInt() shr 4) and 0x0F
+        val low = toInt() and 0x0F
+        return if (high > 9 || low > 9) 0 else (high * 10) + low
     }
 
     private fun parseTuLlaveTime(timeBytes: ByteArray): ReadTime {
@@ -265,20 +258,19 @@ class TuLlaveReader {
             throw IllegalArgumentException("Tiempo malformado")
         }
 
-        val century = bcdToDecimal(timeBytes[0])
-        val yearPart = bcdToDecimal(timeBytes[1])
+        val century = timeBytes[0].bcdToDecimal()
+        val yearPart = timeBytes[1].bcdToDecimal()
         val year = (century * 100) + yearPart
 
-        val month = bcdToDecimal(timeBytes[2])
-        val day = bcdToDecimal(timeBytes[3])
-        val hour = bcdToDecimal(timeBytes[4])
-        val minute = bcdToDecimal(timeBytes[5])
-        val second = bcdToDecimal(timeBytes[6])
+        val month = timeBytes[2].bcdToDecimal()
+        val day = timeBytes[3].bcdToDecimal()
+        val hour = timeBytes[4].bcdToDecimal()
+        val minute = timeBytes[5].bcdToDecimal()
+        val second = timeBytes[6].bcdToDecimal()
 
         return ReadTime(year, month, day, hour, minute, second)
     }
 
-    private fun ByteArray.toHexString(): String {
-        return joinToString(" ") { "%02X".format(it) }
-    }
+    private fun ByteArray.toHexString(): String =
+        joinToString("") { "%02X".format(it) }
 }
