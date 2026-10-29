@@ -67,10 +67,16 @@ class TuLlaveReader {
         private const val LONG_WAIT_TIME: Long = 2
     }
 
+    private var activeIsoDep: IsoDep? = null
+    private var activeCardNumber: String? = null
+
     private suspend fun connect(tag: Tag): IsoDep {
         val isoDep = IsoDep.get(tag) ?: throw IllegalStateException("The card is not $TAG")
 
-        isoDep.connect()
+        if (!isoDep.isConnected) {
+            isoDep.connect()
+            isoDep.timeout = 5000
+        }
         Log.d(TAG, "Connected to IsoDep card")
         delay(LONG_WAIT_TIME.milliseconds)
 
@@ -92,92 +98,116 @@ class TuLlaveReader {
         return selectResponse
     }
 
-    private suspend fun <T> runNfcSession(
+    private suspend fun getOrCreateSession(
         tag: Tag,
         totalSteps: Int,
-        onProgress: suspend (stepId: Float, message: String) -> Unit,
-        onError: (Exception) -> T,
-        block: suspend (isoDep: IsoDep, cardNumber: String) -> T
-    ): T = withContext(Dispatchers.IO) {
-        var isoDep: IsoDep? = null
+        onProgress: suspend (stepId: Float, message: String) -> Unit
+    ): Pair<IsoDep, String> {
+        val currentIsoDep = activeIsoDep
+        val currentCardNumber = activeCardNumber
+        if (currentIsoDep != null && currentIsoDep.isConnected && currentCardNumber != null) {
+            return Pair(currentIsoDep, currentCardNumber)
+        }
+
+        closeConnection()
+
+        onProgress(1f / totalSteps, "Connecting")
+        val isoDep = connect(tag)
+
+        onProgress(2f / totalSteps, "Selecting Application TuLlave...")
+        val selectResponse = getTuLlaveSelect(isoDep)
+
+        onProgress(3f / totalSteps, "Reading card number...")
+        val cardNumber = extractCardNumber(selectResponse)
+
+        delay(LONG_WAIT_TIME.milliseconds)
+
+        activeIsoDep = isoDep
+        activeCardNumber = cardNumber
+
+        return Pair(isoDep, cardNumber)
+    }
+
+    fun closeConnection() {
         try {
-            onProgress(1f / totalSteps, "Connecting")
-            isoDep = connect(tag)
-
-            onProgress(2f / totalSteps, "Selecting Application TuLlave...")
-            val selectResponse = getTuLlaveSelect(isoDep)
-
-            onProgress(3f / totalSteps, "Reading card number...")
-            val cardNumber = extractCardNumber(selectResponse)
-
-            delay(LONG_WAIT_TIME.milliseconds)
-            block(isoDep, cardNumber)
+            activeIsoDep?.close()
         } catch (e: Exception) {
-            Log.e(TAG, "Error in NFC session", e)
-            onError(e)
+            Log.w(TAG, "Error closing connection", e)
         } finally {
-            try {
-                isoDep?.close()
-            } catch (e: Exception) {
-                Log.w(TAG, "Error closing connection", e)
-            }
+            activeIsoDep = null
+            activeCardNumber = null
         }
     }
 
     suspend fun readBalance(
         tag: Tag,
         onProgress: suspend (stepId: Float, message: String) -> Unit = { _, _ -> }
-    ): BalanceResult = runNfcSession(
-        tag = tag,
-        totalSteps = BALANCE_STEPS,
-        onProgress = onProgress,
-        onError = { BalanceResult(success = false, type = TAG, error = it.message ?: "Unknown error") }
-    ) { isoDep, cardNumber ->
-        onProgress(4f / BALANCE_STEPS, "Reading balance...")
-        val balanceResponse = sendAPDUCommand(isoDep, READ_BALANCE_CMD)
+    ): BalanceResult = withContext(Dispatchers.IO) {
+        try {
+            val (isoDep, cardNumber) = getOrCreateSession(tag, BALANCE_STEPS, onProgress)
 
-        if (balanceResponse == null || balanceResponse.size < 6) {
-            return@runNfcSession BalanceResult(
-                success = false,
-                type = TAG,
-                error = "The balance response is malformed"
-            )
+            onProgress(4f / BALANCE_STEPS, "Reading balance...")
+            val balanceResponse = sendAPDUCommand(isoDep, READ_BALANCE_CMD)
+
+            if (balanceResponse == null || balanceResponse.size < 6) {
+                closeConnection()
+                return@withContext BalanceResult(
+                    success = false,
+                    type = TAG,
+                    error = "The balance response is malformed"
+                )
+            }
+
+            val balance = processBalanceResponse(balanceResponse)
+
+            delay(LONG_WAIT_TIME.milliseconds)
+            onProgress(5f / BALANCE_STEPS, "Balance read.")
+
+            BalanceResult(success = true, type = TAG, balance = balance, cardNumber = cardNumber)
+        } catch (e: Exception) {
+            Log.e(TAG, "Error in NFC session (balance)", e)
+            closeConnection()
+            BalanceResult(success = false, type = TAG, error = e.message ?: "Unknown error")
         }
-
-        val balance = processBalanceResponse(balanceResponse)
-
-        delay(LONG_WAIT_TIME.milliseconds)
-        onProgress(5f / BALANCE_STEPS, "Balance read.")
-
-        BalanceResult(success = true, type = TAG, balance = balance, cardNumber = cardNumber)
     }
 
     suspend fun readTransactions(
         tag: Tag,
         onProgress: suspend (stepId: Float, message: String) -> Unit = { _, _ -> }
-    ): TransactionResult = runNfcSession(
-        tag = tag,
-        totalSteps = TRANSACTION_STEPS,
-        onProgress = onProgress,
-        onError = { TransactionResult(success = false, error = it.message ?: "Unknown error") }
-    ) { isoDep, cardNumber ->
-        onProgress(4f / TRANSACTION_STEPS, "Reading transaction history (1/10)...")
-        val transactionHistory = mutableListOf<ReadTransaction>()
-        val historyCmd = READ_HISTORY_CMD.copyOf()
+    ): TransactionResult = withContext(Dispatchers.IO) {
+        try {
+            val (isoDep, cardNumber) = getOrCreateSession(tag, TRANSACTION_STEPS, onProgress)
 
-        for (i in 1..MAX_TRANSACTIONS) {
-            historyCmd[2] = i.toByte()
+            onProgress(4f / TRANSACTION_STEPS, "Reading transaction history (1/10)...")
+            val transactionHistory = mutableListOf<ReadTransaction>()
+            val historyCmd = READ_HISTORY_CMD.copyOf()
 
-            onProgress(
-                5f / TRANSACTION_STEPS + (i.toFloat() / MAX_TRANSACTIONS) * (1f / TRANSACTION_STEPS),
-                "Reading transaction history ($i/$MAX_TRANSACTIONS)..."
-            )
+            for (i in 1..MAX_TRANSACTIONS) {
+                historyCmd[2] = i.toByte()
 
-            val historyResponse = sendAPDUCommand(isoDep, historyCmd)
+                onProgress(
+                    4f / TRANSACTION_STEPS + (i.toFloat() / MAX_TRANSACTIONS) * (2f / TRANSACTION_STEPS),
+                    "Reading transaction history ($i/$MAX_TRANSACTIONS)..."
+                )
 
-            if (historyResponse == null || historyResponse.size < 48) {
-                Log.w(TAG, "Could not read transaction $i, response malformed.")
-            } else {
+                val historyResponse = sendAPDUCommand(isoDep, historyCmd)
+
+                if (historyResponse == null) {
+                    Log.w(TAG, "Could not read transaction $i, tag lost or transceive failed.")
+                    if (transactionHistory.isEmpty()) {
+                        return@withContext TransactionResult(
+                            success = false,
+                            error = "Error de comunicación NFC al leer transacciones"
+                        )
+                    }
+                    break
+                }
+
+                if (historyResponse.size < 48) {
+                    Log.w(TAG, "Could not read transaction $i, response malformed.")
+                    break
+                }
+
                 val statusCode = historyResponse.sliceArray(historyResponse.size - 2 until historyResponse.size).toInt()
 
                 if (statusCode == APDU_SW_SUCCESS) {
@@ -190,11 +220,16 @@ class TuLlaveReader {
                 } else {
                     break
                 }
+                delay(SHORT_WAIT_TIME.milliseconds)
             }
-            delay(SHORT_WAIT_TIME.milliseconds)
-        }
 
-        TransactionResult(success = true, transactions = transactionHistory)
+            TransactionResult(success = true, transactions = transactionHistory)
+        } catch (e: Exception) {
+            Log.e(TAG, "Error in NFC session (transactions)", e)
+            TransactionResult(success = false, error = e.message ?: "Unknown error")
+        } finally {
+            closeConnection()
+        }
     }
 
     private fun sendAPDUCommand(isoDep: IsoDep, command: ByteArray): ByteArray? {

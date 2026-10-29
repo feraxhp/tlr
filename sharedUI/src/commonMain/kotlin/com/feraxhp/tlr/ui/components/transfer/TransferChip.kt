@@ -54,17 +54,17 @@ fun TransferChip(transfer: Transfer, modifier: Modifier = Modifier) {
         year(); char('/'); monthNumber(); char('/'); day(); char(' ');hour(); char(':'); minute()
     }}
 
-    var progression by remember { mutableFloatStateOf(0f) };
-    var remaining by remember { mutableStateOf(Duration.ZERO) };
+    var progression by remember { mutableFloatStateOf(0f) }
+    var remaining by remember(transfer) { mutableStateOf(transfer.end - Clock.System.now()) }
 
     LaunchedEffect(transfer) {
-        while (remaining >= (-1).seconds) {
+        while (true) {
             val now = Clock.System.now()
-            val end = transfer.end
+            val currentRemaining = transfer.end - now
+            remaining = currentRemaining
+            progression = currentRemaining.inWholeMinutes.toFloat() / (transfer.end - transfer.start).inWholeMinutes
 
-            remaining = (transfer.end - now)
-            progression = remaining.inWholeMinutes.toFloat() / (end - transfer.start).inWholeMinutes
-
+            if (currentRemaining < Duration.ZERO) break
             delay(1.seconds)
         }
     }
