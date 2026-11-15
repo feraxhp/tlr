@@ -1,7 +1,6 @@
 package com.feraxhp.tlr.ui.components.history
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -16,56 +15,48 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CreditCard
 import androidx.compose.material.icons.filled.DirectionsBusFilled
 import androidx.compose.material.icons.filled.Error
+import androidx.compose.material.icons.filled.MultipleStop
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.surfaceColorAtElevation
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.feraxhp.tlr.data.entities.Transaction
 import com.feraxhp.tlr.ui.components.cards.pretty
-import com.feraxhp.tlr.utils.adjustContrast
 import com.feraxhp.tlr.utils.toDistance
-import kotlinx.datetime.format
-import kotlinx.datetime.format.DateTimeComponents
-import kotlinx.datetime.format.DateTimeFormat
-import kotlinx.datetime.format.char
-import kotlin.time.ExperimentalTime
+import kotlinx.datetime.TimeZone
+import kotlinx.datetime.toLocalDateTime
 import kotlin.time.Instant
 
-@OptIn(ExperimentalTime::class)
+private fun Long.formatHour(): String {
+    val timeZone = TimeZone.currentSystemDefault()
+    val ldt = Instant.fromEpochMilliseconds(this).toLocalDateTime(timeZone)
+    val hour = ldt.hour.toString().padStart(2, '0')
+    val minute = ldt.minute.toString().padStart(2, '0')
+    return "$hour:$minute"
+}
+
 @Composable
 fun HistoryChip(transaction: Transaction) {
+    val isTransfer = (transaction.type == "Bus Travel") && (transaction.cost == 0)
+
     val color = when (transaction.type) {
         "Bus Travel" -> MaterialTheme.colorScheme.tertiaryContainer
         "Card Reload" -> MaterialTheme.colorScheme.primaryContainer
         else -> MaterialTheme.colorScheme.errorContainer
     }
 
-    val backColor = MaterialTheme.colorScheme.surface
-    val isDark = isSystemInDarkTheme()
-
     val onColor = when (transaction.type) {
         "Bus Travel" -> MaterialTheme.colorScheme.onTertiaryContainer
         "Card Reload" -> MaterialTheme.colorScheme.onPrimaryContainer
         else -> MaterialTheme.colorScheme.onErrorContainer
     }
-
-    val hourFormat: DateTimeFormat<DateTimeComponents> = remember { DateTimeComponents.Format {
-        hour(); char(':'); minute()
-    }}
-
-    val dayFormat: DateTimeFormat<DateTimeComponents> = remember { DateTimeComponents.Format {
-        year(); char('/'); monthNumber(); char('/'); day(); char(' ');hour(); char(':'); minute()
-    }}
 
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -90,7 +81,7 @@ fun HistoryChip(transaction: Transaction) {
                 ,
                 tint = onColor,
                 imageVector = when (transaction.type) {
-                    "Bus Travel" -> Icons.Default.DirectionsBusFilled
+                    "Bus Travel" -> if (isTransfer) Icons.Default.MultipleStop else Icons.Default.DirectionsBusFilled
                     "Card Reload" -> Icons.Default.CreditCard
                     else -> Icons.Default.Error
                 },
@@ -101,14 +92,14 @@ fun HistoryChip(transaction: Transaction) {
             ) {
                 Text(
                     text = when (transaction.type) {
-                        "Bus Travel" -> "Pasaje"
+                        "Bus Travel" -> if (isTransfer) "Transbordo" else "Pasaje"
                         "Card Reload" -> "Recarga"
                         else -> transaction.type
                     },
                     style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
                 )
                 Text(
-                    text = transaction.time.toDistance().string + " ⋅ " + Instant.fromEpochMilliseconds(transaction.time).format(hourFormat),
+                    text = transaction.time.toDistance().string + " ⋅ " + transaction.time.formatHour(),
                     style = MaterialTheme.typography.bodyMedium
                 )
             }
@@ -118,11 +109,11 @@ fun HistoryChip(transaction: Transaction) {
             ) {
                 Text(
                     text = when (transaction.type) {
-                        "Bus Travel" -> "- ${transaction.cost.pretty()}"
+                        "Bus Travel" -> if (transaction.cost == 0) "$0" else "- ${transaction.cost.pretty()}"
                         "Card Reload" -> "+ ${transaction.cost.pretty()}"
                         else -> "? ${transaction.cost.pretty()}"
                     },
-                    color = onColor,
+                    color = if (isTransfer) MaterialTheme.colorScheme.primary else onColor,
                     style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
                 )
                 Text(

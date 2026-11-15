@@ -38,7 +38,10 @@ import com.feraxhp.tlr.animations.TransitionType
 import com.feraxhp.tlr.data.entities.Transaction
 import com.feraxhp.tlr.navigation.LocalNavigator
 import com.feraxhp.tlr.navigation.pop
+import com.feraxhp.tlr.ui.components.history.GroupedHistoryChip
 import com.feraxhp.tlr.ui.components.history.HistoryChip
+import com.feraxhp.tlr.ui.components.history.HistoryItem
+import com.feraxhp.tlr.ui.components.history.groupTransactions
 import com.feraxhp.tlr.viewModel.BalanceReadState
 import com.feraxhp.tlr.viewModel.LocalReadVM
 
@@ -76,6 +79,17 @@ fun HistoryScreen() {
     else { null }
 
     var filter: String? by remember { mutableStateOf(null) }
+
+    val rawTransactions = transactions?.value ?: emptyList()
+    val groupedItems = remember(rawTransactions) {
+        groupTransactions(rawTransactions)
+    }
+
+    val filteredList = when (filter) {
+        "Bus Travel" -> groupedItems.filterIsInstance<HistoryItem.TripGroup>()
+        "Card Reload" -> groupedItems.filterIsInstance<HistoryItem.Reload>()
+        else -> groupedItems
+    }
 
     Scaffold(
         topBar = {
@@ -156,18 +170,28 @@ fun HistoryScreen() {
             LazyColumn(
                 modifier = Modifier.fillMaxSize()
             ) {
-                if (transactions != null) {
-                    val sortedList = transactions.value.reversed()
-
-                    items(
-                        count = sortedList.size,
-                        key = { index -> sortedList[index].time }
-                    ) { index ->
-                        if (filter == sortedList[index].type || filter == null) {
-                            HistoryChip(sortedList[index])
-                            Spacer(Modifier.height(8.dp))
+                items(
+                    count = filteredList.size,
+                    key = { index ->
+                        when (val item = filteredList[index]) {
+                            is HistoryItem.TripGroup -> "trip_${item.startTime}_${item.transactions.size}"
+                            is HistoryItem.Reload -> "reload_${item.transaction.time}"
+                            is HistoryItem.Other -> "other_${item.transaction.time}"
                         }
                     }
+                ) { index ->
+                    when (val item = filteredList[index]) {
+                        is HistoryItem.TripGroup -> {
+                            if (item.transfersCount > 0) {
+                                GroupedHistoryChip(item)
+                            } else {
+                                HistoryChip(item.transactions.first())
+                            }
+                        }
+                        is HistoryItem.Reload -> HistoryChip(item.transaction)
+                        is HistoryItem.Other -> HistoryChip(item.transaction)
+                    }
+                    Spacer(Modifier.height(8.dp))
                 }
             }
         }
