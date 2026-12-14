@@ -55,52 +55,52 @@ fun GroupedHistoryChip(
                 ,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Canvas(
-                    modifier = Modifier
-                        .width(innerBlockWidth.dp)
-                        .fillMaxHeight()
-                ) {
-                    val centerX = -.5.dp.toPx()
-                    val centerY = size.height / 2
-                    val strokeWidth = lineWidth.dp.toPx()
-                    val dashEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 6f), 0f)
-
-                    // Line above dot (connects from top of row to dot)
-                    if (index > 0) {
-                        drawLine(
-                            color = lineColor,
-                            start = Offset(centerX, 0f),
-                            end = Offset(centerX, centerY - 5.dp.toPx()),
-                            strokeWidth = strokeWidth,
-                            pathEffect = dashEffect,
-                            cap = StrokeCap.Round
-                        )
-                    }
-
-                    // Node dot
-                    drawCircle(
-                        color = lineColor,
-                        radius = 2.dp.toPx(),
-                        center = Offset(centerX, centerY)
-                    )
-                    drawCircle(
-                        color = nodeCenterColor,
-                        radius = 1.dp.toPx(),
-                        center = Offset(centerX, centerY)
-                    )
-
-                    // Line below dot (connects from dot to bottom of row)
-                    if (index < (items.size - 1)) {
-                        drawLine(
-                            color = lineColor,
-                            start = Offset(centerX, centerY + 5.dp.toPx()),
-                            end = Offset(centerX, size.height),
-                            strokeWidth = strokeWidth,
-                            pathEffect = dashEffect,
-                            cap = StrokeCap.Round
-                        )
-                    }
-                }
+//                Canvas(
+//                    modifier = Modifier
+//                        .width(innerBlockWidth.dp)
+//                        .fillMaxHeight()
+//                ) {
+//                    val centerX = -.5.dp.toPx()
+//                    val centerY = size.height / 2
+//                    val strokeWidth = lineWidth.dp.toPx()
+//                    val dashEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 6f), 0f)
+//
+//                    // Line above dot (connects from top of row to dot)
+//                    if (index > 0) {
+//                        drawLine(
+//                            color = lineColor,
+//                            start = Offset(centerX, 0f),
+//                            end = Offset(centerX, centerY - 5.dp.toPx()),
+//                            strokeWidth = strokeWidth,
+//                            pathEffect = dashEffect,
+//                            cap = StrokeCap.Round
+//                        )
+//                    }
+//
+//                    // Node dot
+//                    drawCircle(
+//                        color = lineColor,
+//                        radius = 2.dp.toPx(),
+//                        center = Offset(centerX, centerY)
+//                    )
+//                    drawCircle(
+//                        color = nodeCenterColor,
+//                        radius = 1.dp.toPx(),
+//                        center = Offset(centerX, centerY)
+//                    )
+//
+//                    // Line below dot (connects from dot to bottom of row)
+//                    if (index < (items.size - 1)) {
+//                        drawLine(
+//                            color = lineColor,
+//                            start = Offset(centerX, centerY + 5.dp.toPx()),
+//                            end = Offset(centerX, size.height),
+//                            strokeWidth = strokeWidth,
+//                            pathEffect = dashEffect,
+//                            cap = StrokeCap.Round
+//                        )
+//                    }
+//                }
 
                 Box(modifier = Modifier.weight(1f)) {
                     HistoryChip(transaction)
@@ -114,21 +114,21 @@ fun GroupedHistoryChip(
                         .height(15.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Canvas(
-                        modifier = Modifier
-                            .width(innerBlockWidth.dp)
-                            .fillMaxHeight()
-                    ) {
-                        val centerX = -.5.dp.toPx()
-                        drawLine(
-                            color = lineColor,
-                            start = Offset(centerX, 0f),
-                            end = Offset(centerX, size.height),
-                            strokeWidth = lineWidth.dp.toPx(),
-                            pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 6f), 6f),
-                            cap = StrokeCap.Round
-                        )
-                    }
+//                    Canvas(
+//                        modifier = Modifier
+//                            .width(innerBlockWidth.dp)
+//                            .fillMaxHeight()
+//                    ) {
+//                        val centerX = -.5.dp.toPx()
+//                        drawLine(
+//                            color = lineColor,
+//                            start = Offset(centerX, 0f),
+//                            end = Offset(centerX, size.height),
+//                            strokeWidth = lineWidth.dp.toPx(),
+//                            pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 6f), 6f),
+//                            cap = StrokeCap.Round
+//                        )
+//                    }
                     Spacer(Modifier.weight(1f))
                 }
             }
