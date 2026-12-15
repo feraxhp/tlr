@@ -9,10 +9,6 @@ import kotlinx.serialization.json.add
 import kotlinx.serialization.json.put
 
 
-private const val FONT_REGULAR = "Noto Sans Regular"
-private const val FONT_BOLD    = "Noto Sans Bold"
-private const val FONT_ITALIC  = "Noto Sans Italic"
-
 internal fun JsonArrayBuilder.addBackgroundLayer(palette: MapPalette) {
     addLayer(id = "background", type = "background") {
         putJsonObject("paint") {
@@ -372,7 +368,7 @@ internal fun JsonArrayBuilder.addLabelLayers(source: String, palette: MapPalette
             put("symbol-placement", "line")
             put("symbol-spacing", 320)
             put("text-field", localizedName())
-            putJsonArray("text-font") { add(FONT_ITALIC) }
+            putJsonArray("text-font") { add(MapFonts.ITALIC) }
             put("text-size", 11)
         }
         putJsonObject("paint") {
@@ -392,7 +388,7 @@ internal fun JsonArrayBuilder.addLabelLayers(source: String, palette: MapPalette
         putJsonObject("layout") {
             put("symbol-placement", "line")
             put("text-field", localizedName())
-            putJsonArray("text-font") { add(FONT_REGULAR) }
+            putJsonArray("text-font") { add(MapFonts.REGULAR) }
             put("text-rotation-alignment", "map")
             put("text-size", linearZoom(15 to 10.5, 18 to 13.0))
         }
@@ -413,7 +409,7 @@ internal fun JsonArrayBuilder.addLabelLayers(source: String, palette: MapPalette
         putJsonObject("layout") {
             put("symbol-placement", "line")
             put("text-field", localizedName())
-            putJsonArray("text-font") { add(FONT_REGULAR) }
+            putJsonArray("text-font") { add(MapFonts.MEDIUM) }
             put("text-rotation-alignment", "map")
             put("text-size", linearZoom(12 to 11.0, 16 to 13.5))
         }
@@ -428,7 +424,7 @@ internal fun JsonArrayBuilder.addLabelLayers(source: String, palette: MapPalette
         put("minzoom", 11)
         putJsonObject("layout") {
             put("text-field", localizedName())
-            putJsonArray("text-font") { add(FONT_REGULAR) }
+            putJsonArray("text-font") { add(MapFonts.REGULAR) }
             put("text-size", 11)
             put("text-max-width", 9)
         }
@@ -444,7 +440,7 @@ internal fun JsonArrayBuilder.addLabelLayers(source: String, palette: MapPalette
         put("filter", classMatch("suburb", "quarter", "neighbourhood"))
         putJsonObject("layout") {
             put("text-field", localizedName())
-            putJsonArray("text-font") { add(FONT_REGULAR) }
+            putJsonArray("text-font") { add(MapFonts.REGULAR) }
             put("text-transform", "uppercase")
             put("text-letter-spacing", 0.08)
             put("text-max-width", 8)
@@ -462,7 +458,7 @@ internal fun JsonArrayBuilder.addLabelLayers(source: String, palette: MapPalette
         put("filter", classMatch("town", "village"))
         putJsonObject("layout") {
             put("text-field", localizedName())
-            putJsonArray("text-font") { add(FONT_REGULAR) }
+            putJsonArray("text-font") { add(MapFonts.MEDIUM) }
             put("text-max-width", 8)
             put("text-size", linearZoom(9 to 11.0, 13 to 14.0))
         }
@@ -478,7 +474,7 @@ internal fun JsonArrayBuilder.addLabelLayers(source: String, palette: MapPalette
         put("filter", classMatch("city"))
         putJsonObject("layout") {
             put("text-field", localizedName())
-            putJsonArray("text-font") { add(FONT_BOLD) }
+            putJsonArray("text-font") { add(MapFonts.BOLD) }
             put("text-max-width", 8)
             put("text-size", linearZoom(8 to 14.0, 12 to 18.0, 15 to 20.0))
         }

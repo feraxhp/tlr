@@ -76,8 +76,6 @@ private const val LAYER_TM_AMENITY_BIKE_LEFT    = "tlr_tm_amenity_bike_left"
 private const val LAYER_TM_AMENITY_WIFI_CENTER  = "tlr_tm_amenity_wifi_center"
 private const val LAYER_TM_AMENITY_WIFI_RIGHT   = "tlr_tm_amenity_wifi_right"
 
-private const val TRANSIT_LABEL_FONT_BOLD = "Noto Sans Bold"
-
 /**
  * Harmonized theme colors for every transit overlay element rendered on the map.
  */
@@ -240,7 +238,7 @@ private fun SitpZonesOverlayLayers(
         minZoom = zonesConfig.labelMinZoom,
         maxZoom = zonesConfig.labelFadeOutEndZoom,
         textField = feature["label"].asString(const("")).cast(),
-        textFont = const(listOf(TRANSIT_LABEL_FONT_BOLD)),
+        textFont = const(listOf(MapFonts.SEMI_BOLD)),
         textColor = const(labelTextColor),
         textHaloColor = const(labelHaloColor),
         textHaloWidth = const(zonesConfig.labelHaloWidth),
@@ -611,7 +609,7 @@ private fun TransMilenioWagonLabelLayer(
         source = source,
         minZoom = labelConfig.appearAtZoom,
         textField = feature["label"].asString(const("")).cast(),
-        textFont = const(listOf(TRANSIT_LABEL_FONT_BOLD)),
+        textFont = const(listOf(MapFonts.BOLD)),
         textColor = const(labelColor),
         textHaloColor = const(tmColor),
         textHaloWidth = const(labelConfig.haloWidth),
@@ -676,7 +674,7 @@ private fun TransMilenioZoneBadgeLayers(
         source = source,
         minZoom = badgeConfig.appearAtZoom,
         textField = zoneLetter.cast(),
-        textFont = const(listOf(TRANSIT_LABEL_FONT_BOLD)),
+        textFont = const(listOf(MapFonts.BOLD)),
         textColor = TransitZoneColors.onColorExpression(zoneLetter),
         textSize = interpolate(
             type = linear(),

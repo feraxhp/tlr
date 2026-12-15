@@ -7,18 +7,20 @@ import org.maplibre.compose.map.CameraConstraints
 import org.maplibre.spatialk.geojson.BoundingBox
 import org.maplibre.spatialk.geojson.Position
 
+import com.feraxhp.tlr.map.style.MapFonts
+
 
 /**
  * Configurable endpoints for OpenMapTiles-compatible vector tiles and font glyphs.
  *
- * Defaults to OpenFreeMap (OSM data) and can be pointed to a self-hosted CDN TileJSON
- * or PMTiles endpoint without modifying the Material 3 map style definition.
+ * Defaults to OpenFreeMap (OSM vector tiles) paired with offline bundled Geist SDF glyphs,
+ * and can be pointed to any custom TileJSON, PMTiles, or glyph CDN without modifying the style.
  */
 @Immutable
 data class TileSourceConfig(
     val sourceId: String    = "openmaptiles",
     val tileJsonUrl: String = "https://tiles.openfreemap.org/planet",
-    val glyphsUrl: String   = "https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf",
+    val glyphsUrl: String   = MapFonts.bundledGlyphsUrl(),
 )
 
 /**
@@ -36,7 +38,7 @@ object BogotaMapConfig {
     private const val BOUNDS_EAST  = -73.85
     private const val BOUNDS_NORTH = 4.95
 
-    val defaultTileSource = TileSourceConfig()
+    val defaultTileSource: TileSourceConfig by lazy { TileSourceConfig() }
 
     val initialCameraPosition = CameraPosition(
         center = Position(

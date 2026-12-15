@@ -45,13 +45,13 @@ object TransitOverlayConfig {
         /** Official TransMilenio trunk corridor polylines (`A`..`M`). */
         object TrunkLines {
             /** Lowest zoom level where trunk corridor lines begin fading in. */
-            const val minZoom = 9.5f
+            const val minZoom = 8.5f
 
             /** Zoom span over which trunk lines fade from transparent to [opacity]. */
             const val fadeInOverZoomLevels = 0.8f
 
             /** Soft official-color line opacity (`0f..1f`). */
-            const val opacity = 0.30f
+            const val opacity = 0.50f
 
             val widthAtCityZoom         = 2.2.dp
             val widthAtNeighborhoodZoom = 4.0.dp
