@@ -21,9 +21,11 @@ import org.maplibre.compose.expressions.value.LineJoin
 import org.maplibre.compose.expressions.value.LineCap
 import org.maplibre.compose.expressions.value.DpValue
 import org.maplibre.compose.expressions.ast.Expression
+import org.maplibre.compose.expressions.dsl.convertToColor
 import org.maplibre.compose.expressions.dsl.interpolate
 import org.maplibre.compose.expressions.dsl.exponential
 import org.maplibre.compose.expressions.dsl.asBoolean
+import org.maplibre.compose.expressions.dsl.condition
 import org.maplibre.compose.expressions.dsl.asNumber
 import org.maplibre.compose.expressions.dsl.asString
 import org.maplibre.compose.expressions.dsl.feature
@@ -47,34 +49,80 @@ import org.maplibre.compose.layers.SymbolLayer
 import org.maplibre.compose.layers.FillLayer
 import org.maplibre.compose.layers.LineLayer
 
+import com.feraxhp.tlr.transit.SelectionGeoJsonBundle
 import com.feraxhp.tlr.transit.TransitGeoJsonBundle
 
 
-private const val LAYER_SITP_ZONES_FILL         = "tlr_sitp_zones_fill"
-private const val LAYER_SITP_ZONES_OUTLINE      = "tlr_sitp_zones_outline"
-private const val LAYER_SITP_ZONES_LABELS       = "tlr_sitp_zones_labels"
-private const val LAYER_TM_TRUNK_LINES          = "tlr_tm_trunk_lines"
-private const val LAYER_SITP_STOPS              = "tlr_sitp_stops"
-private const val LAYER_TM_TUNNEL_FILL          = "tlr_tm_tunnel_fill"
-private const val LAYER_TM_TUNNEL_OUTLINE       = "tlr_tm_tunnel_outline"
-private const val LAYER_TM_FOOTPRINT_OUTLINE    = "tlr_tm_footprint_outlines"
-private const val LAYER_TM_WALKWAY_3D           = "tlr_tm_walkways_3d"
-private const val LAYER_TM_STRUCTURE_3D         = "tlr_tm_structures_3d"
-private const val LAYER_TM_ENTRANCE_3D          = "tlr_tm_entrances_3d"
-private const val LAYER_TM_SELECTED_OUTLINE     = "tlr_tm_selected_outline"
-private const val LAYER_TM_SELECTED_EXTRUSION   = "tlr_tm_selected_extrusion"
-private const val LAYER_TM_STATIONS_OVERVIEW    = "tlr_tm_stations_overview"
-private const val LAYER_TM_STATIONS_FALLBACK    = "tlr_tm_stations_fallback"
-private const val LAYER_TM_WAGON_LABELS         = "tlr_tm_wagon_labels"
-private const val LAYER_TM_ZONE_BADGE_CIRCLES   = "tlr_tm_zone_badge_circles"
-private const val LAYER_TM_ZONE_BADGE_LABELS    = "tlr_tm_zone_badge_labels"
-private const val LAYER_TM_AMENITY_BADGE_CENTER = "tlr_tm_amenity_badge_center"
-private const val LAYER_TM_AMENITY_BADGE_LEFT   = "tlr_tm_amenity_badge_left"
-private const val LAYER_TM_AMENITY_BADGE_RIGHT  = "tlr_tm_amenity_badge_right"
-private const val LAYER_TM_AMENITY_BIKE_CENTER  = "tlr_tm_amenity_bike_center"
-private const val LAYER_TM_AMENITY_BIKE_LEFT    = "tlr_tm_amenity_bike_left"
-private const val LAYER_TM_AMENITY_WIFI_CENTER  = "tlr_tm_amenity_wifi_center"
-private const val LAYER_TM_AMENITY_WIFI_RIGHT   = "tlr_tm_amenity_wifi_right"
+private const val LAYER_SITP_ZONES_FILL          = "tlr_sitp_zones_fill"
+private const val LAYER_SITP_ZONES_OUTLINE       = "tlr_sitp_zones_outline"
+private const val LAYER_SITP_ZONES_LABELS        = "tlr_sitp_zones_labels"
+private const val LAYER_TM_TRUNK_LINES           = "tlr_tm_trunk_lines"
+private const val LAYER_SELECTION_ROUTE_CASING   = "tlr_selection_route_casing"
+private const val LAYER_SELECTION_ROUTE_TRANSFER = "tlr_selection_route_transfer"
+private const val LAYER_SELECTION_ROUTE_DIRECT   = "tlr_selection_route_direct"
+private const val LAYER_SITP_STOPS               = "tlr_sitp_stops"
+private const val LAYER_TM_TUNNEL_FILL           = "tlr_tm_tunnel_fill"
+private const val LAYER_TM_TUNNEL_OUTLINE        = "tlr_tm_tunnel_outline"
+private const val LAYER_TM_FOOTPRINT_OUTLINE     = "tlr_tm_footprint_outlines"
+private const val LAYER_TM_WALKWAY_3D            = "tlr_tm_walkways_3d"
+private const val LAYER_TM_STRUCTURE_3D          = "tlr_tm_structures_3d"
+private const val LAYER_TM_ENTRANCE_3D           = "tlr_tm_entrances_3d"
+private const val LAYER_TM_TRANSFER_OUTLINE      = "tlr_tm_transfer_outline"
+private const val LAYER_TM_TRANSFER_EXTRUSION    = "tlr_tm_transfer_extrusion"
+private const val LAYER_TM_SELECTED_OUTLINE      = "tlr_tm_selected_outline"
+private const val LAYER_TM_SELECTED_EXTRUSION    = "tlr_tm_selected_extrusion"
+private const val LAYER_TM_STATIONS_OVERVIEW     = "tlr_tm_stations_overview"
+private const val LAYER_TM_STATIONS_FALLBACK     = "tlr_tm_stations_fallback"
+private const val LAYER_SELECTION_ROUTE_STOPS    = "tlr_selection_route_stops"
+private const val LAYER_SELECTION_TRANSFER_HALO  = "tlr_selection_transfer_halo"
+private const val LAYER_SELECTION_TRANSFER_CORE  = "tlr_selection_transfer_core"
+private const val LAYER_SELECTION_SELECTED_HALO  = "tlr_selection_selected_halo"
+private const val LAYER_SELECTION_SELECTED_CORE  = "tlr_selection_selected_core"
+private const val LAYER_TM_WAGON_LABELS          = "tlr_tm_wagon_labels"
+private const val LAYER_TM_ZONE_BADGE_CIRCLES    = "tlr_tm_zone_badge_circles"
+private const val LAYER_TM_ZONE_BADGE_LABELS     = "tlr_tm_zone_badge_labels"
+private const val LAYER_TM_AMENITY_BADGE_CENTER  = "tlr_tm_amenity_badge_center"
+private const val LAYER_TM_AMENITY_BADGE_LEFT    = "tlr_tm_amenity_badge_left"
+private const val LAYER_TM_AMENITY_BADGE_RIGHT   = "tlr_tm_amenity_badge_right"
+private const val LAYER_TM_AMENITY_BIKE_CENTER   = "tlr_tm_amenity_bike_center"
+private const val LAYER_TM_AMENITY_BIKE_LEFT     = "tlr_tm_amenity_bike_left"
+private const val LAYER_TM_AMENITY_WIFI_CENTER   = "tlr_tm_amenity_wifi_center"
+private const val LAYER_TM_AMENITY_WIFI_RIGHT    = "tlr_tm_amenity_wifi_right"
+private const val LAYER_USER_LOCATION_HALO       = "tlr_user_location_halo"
+private const val LAYER_USER_LOCATION_CORE       = "tlr_user_location_core"
+
+private const val EMPTY_GEOJSON                  = """{"type":"FeatureCollection","features":[]}"""
+
+/**
+ * Layer IDs queried on map tap to resolve a tapped TransMilenio station or SITP stop.
+ *
+ * Includes highlighted route/transfer stops so stations along active trajectories stay
+ * tappable even at zoomed-out camera levels where base SITP dots are hidden.
+ */
+val INTERACTIVE_TRANSIT_LAYER_IDS: Set<String> = setOf(
+    LAYER_SELECTION_SELECTED_CORE,
+    LAYER_SELECTION_TRANSFER_CORE,
+    LAYER_SELECTION_ROUTE_STOPS,
+    LAYER_TM_ZONE_BADGE_CIRCLES,
+    LAYER_TM_ZONE_BADGE_LABELS,
+    LAYER_TM_WAGON_LABELS,
+    LAYER_TM_AMENITY_BADGE_CENTER,
+    LAYER_TM_AMENITY_BADGE_LEFT,
+    LAYER_TM_AMENITY_BADGE_RIGHT,
+    LAYER_TM_STATIONS_OVERVIEW,
+    LAYER_TM_STATIONS_FALLBACK,
+    LAYER_TM_STRUCTURE_3D,
+    LAYER_TM_ENTRANCE_3D,
+    LAYER_TM_WALKWAY_3D,
+    LAYER_TM_TUNNEL_FILL,
+    LAYER_SITP_STOPS,
+)
+
+/**
+ * Interactive layer subset excluding base SITP stops, used when the user's first selected
+ * station is TransMilenio so SITP stops stay hidden and non-interactive.
+ */
+val INTERACTIVE_TM_LAYER_IDS: Set<String> = INTERACTIVE_TRANSIT_LAYER_IDS - LAYER_SITP_STOPS
 
 /**
  * Harmonized theme colors for every transit overlay element rendered on the map.
@@ -90,7 +138,9 @@ data class TransitColors(
     val walkwayOutline: Color,
     val tunnel: Color,
     val selectedHighlight: Color,
+    val transferHighlight: Color,
     val sitp: Color,
+    val userLocation: Color,
     val dotHalo: Color,
     val zoneLabelText: Color,
     val amenityBadge: Color,
@@ -118,17 +168,25 @@ fun TransitLayers(
     colors: TransitColors,
     isDark: Boolean,
     showSitpZones: Boolean = false,
-    selectedStationKey: String? = null,
+    showTrunkLines: Boolean = true,
+    showSitpStops: Boolean = true,
+    userLocationGeoJson: String = EMPTY_GEOJSON,
+    selectionBundle: SelectionGeoJsonBundle = SelectionGeoJsonBundle(),
+    selectedTmStationKeys: Set<String> = emptySet(),
+    transferTmStationKeys: Set<String> = emptySet(),
 ) {
-    val sitpZonesSource      = rememberGeoJsonSource(data = GeoJsonData.JsonString(bundle.sitpZonesJson))
-    val sitpZoneLabelsSource = rememberGeoJsonSource(data = GeoJsonData.JsonString(bundle.sitpZoneLabelsJson))
-    val tmTrunkLinesSource   = rememberGeoJsonSource(data = GeoJsonData.JsonString(bundle.tmTrunkLinesJson))
-    val sitpSource           = rememberGeoJsonSource(data = GeoJsonData.JsonString(bundle.sitpStopsJson))
-    val tmOverviewSource     = rememberGeoJsonSource(data = GeoJsonData.JsonString(bundle.tmOverviewJson))
-    val tmGeometrySource     = rememberGeoJsonSource(data = GeoJsonData.JsonString(bundle.tmGeometryJson))
-    val tmWagonLabelsSource  = rememberGeoJsonSource(data = GeoJsonData.JsonString(bundle.tmWagonLabelsJson))
-    val tmZoneBadgesSource   = rememberGeoJsonSource(data = GeoJsonData.JsonString(bundle.tmZoneBadgesJson))
-    val tmAmenitiesSource    = rememberGeoJsonSource(data = GeoJsonData.JsonString(bundle.tmAmenitiesJson))
+    val sitpZonesSource       = rememberGeoJsonSource(data = GeoJsonData.JsonString(bundle.sitpZonesJson))
+    val sitpZoneLabelsSource  = rememberGeoJsonSource(data = GeoJsonData.JsonString(bundle.sitpZoneLabelsJson))
+    val tmTrunkLinesSource    = rememberGeoJsonSource(data = GeoJsonData.JsonString(bundle.tmTrunkLinesJson))
+    val selectionRoutesSource = rememberGeoJsonSource(data = GeoJsonData.JsonString(selectionBundle.routesJson))
+    val selectionStopsSource  = rememberGeoJsonSource(data = GeoJsonData.JsonString(selectionBundle.stopsJson))
+    val sitpSource            = rememberGeoJsonSource(data = GeoJsonData.JsonString(bundle.sitpStopsJson))
+    val tmOverviewSource      = rememberGeoJsonSource(data = GeoJsonData.JsonString(bundle.tmOverviewJson))
+    val tmGeometrySource      = rememberGeoJsonSource(data = GeoJsonData.JsonString(bundle.tmGeometryJson))
+    val tmWagonLabelsSource   = rememberGeoJsonSource(data = GeoJsonData.JsonString(bundle.tmWagonLabelsJson))
+    val tmZoneBadgesSource    = rememberGeoJsonSource(data = GeoJsonData.JsonString(bundle.tmZoneBadgesJson))
+    val tmAmenitiesSource     = rememberGeoJsonSource(data = GeoJsonData.JsonString(bundle.tmAmenitiesJson))
+    val userLocationSource    = rememberGeoJsonSource(data = GeoJsonData.JsonString(userLocationGeoJson))
 
     SitpZonesOverlayLayers(
         zonesSource = sitpZonesSource,
@@ -141,11 +199,19 @@ fun TransitLayers(
 
     TransMilenioTrunkLinesLayer(
         source = tmTrunkLinesSource,
+        visible = showTrunkLines,
         fallbackColor = colors.wagon,
+    )
+
+    SelectionRouteLayers(
+        source = selectionRoutesSource,
+        casingColor = colors.dotHalo,
+        fallbackColor = colors.sitp,
     )
 
     SitpStopsLayer(
         source = sitpSource,
+        visible = showSitpStops,
         sitpColor = colors.sitp,
         strokeColor = colors.dotHalo,
     )
@@ -154,13 +220,19 @@ fun TransitLayers(
         source = tmGeometrySource,
         colors = colors,
         isDark = isDark,
-        selectedStationKey = selectedStationKey,
+        selectedStationKeys = selectedTmStationKeys,
+        transferStationKeys = transferTmStationKeys,
     )
 
     TransMilenioOverviewDotLayers(
         source = tmOverviewSource,
         fallbackColor = colors.wagon,
         strokeColor = colors.dotHalo,
+    )
+
+    SelectionStopHighlightLayers(
+        source = selectionStopsSource,
+        colors = colors,
     )
 
     TransMilenioWagonLabelLayer(
@@ -180,6 +252,12 @@ fun TransitLayers(
         badgeColor = colors.amenityBadge,
         badgeStrokeColor = colors.amenityBadgeStroke,
         iconColor = colors.amenityIcon,
+    )
+
+    UserLocationLayers(
+        source = userLocationSource,
+        dotColor = colors.userLocation,
+        strokeColor = colors.dotHalo,
     )
 }
 
@@ -263,6 +341,7 @@ private fun SitpZonesOverlayLayers(
 @MaplibreComposable
 private fun TransMilenioTrunkLinesLayer(
     source: GeoJsonSource,
+    visible: Boolean,
     fallbackColor: Color,
 ) {
     val lineConfig = TransitOverlayConfig.TransMilenio.TrunkLines
@@ -275,6 +354,7 @@ private fun TransMilenioTrunkLinesLayer(
     LineLayer(
         id = LAYER_TM_TRUNK_LINES,
         source = source,
+        visible = visible,
         minZoom = lineConfig.minZoom,
         color = trunkColor,
         cap = const(LineCap.Round),
@@ -299,6 +379,7 @@ private fun TransMilenioTrunkLinesLayer(
 @MaplibreComposable
 private fun SitpStopsLayer(
     source: GeoJsonSource,
+    visible: Boolean,
     sitpColor: Color,
     strokeColor: Color,
 ) {
@@ -316,6 +397,7 @@ private fun SitpStopsLayer(
     CircleLayer(
         id = LAYER_SITP_STOPS,
         source = source,
+        visible = visible,
         minZoom = sitpConfig.appearAtZoom,
         color = const(sitpColor),
         strokeColor = const(strokeColor),
@@ -345,7 +427,8 @@ private fun TransMilenioFootprintLayers(
     source: GeoJsonSource,
     colors: TransitColors,
     isDark: Boolean,
-    selectedStationKey: String?,
+    selectedStationKeys: Set<String>,
+    transferStationKeys: Set<String>,
 ) {
     val footprintConfig   = TransitOverlayConfig.TransMilenio.Footprint
     val footprintFadeEnd  = footprintConfig.appearAtZoom + footprintConfig.fadeInOverZoomLevels
@@ -479,8 +562,32 @@ private fun TransMilenioFootprintLayers(
         ),
     )
 
-    if (selectedStationKey != null) {
-        val selectedFilter = feature["stationKey"].asString(const("")) eq const(selectedStationKey)
+    if (transferStationKeys.isNotEmpty()) {
+        val transferFilter = matchAnyStationKey(transferStationKeys)
+
+        LineLayer(
+            id = LAYER_TM_TRANSFER_OUTLINE,
+            source = source,
+            minZoom = footprintConfig.appearAtZoom,
+            filter = transferFilter,
+            color = const(colors.transferHighlight),
+            width = const(footprintConfig.selectedOutlineWidth),
+        )
+
+        FillExtrusionLayer(
+            id = LAYER_TM_TRANSFER_EXTRUSION,
+            source = source,
+            minZoom = footprintConfig.appearAtZoom,
+            filter = transferFilter and (categoryExpr neq const("tunnel")),
+            color = const(colors.transferHighlight),
+            height = feature["heightMeters"].asNumber(const(4.2f)),
+            verticalGradient = const(true),
+            opacity = const(footprintConfig.selectedExtrusionOpacity),
+        )
+    }
+
+    if (selectedStationKeys.isNotEmpty()) {
+        val selectedFilter = matchAnyStationKey(selectedStationKeys)
 
         LineLayer(
             id = LAYER_TM_SELECTED_OUTLINE,
@@ -502,6 +609,169 @@ private fun TransMilenioFootprintLayers(
             opacity = const(footprintConfig.selectedExtrusionOpacity),
         )
     }
+}
+
+private fun matchAnyStationKey(keys: Set<String>): Expression<BooleanValue> {
+    val stationKeyExpr = feature["stationKey"].asString(const(""))
+    val predicates     = keys.map { key -> stationKeyExpr eq const(key) }.toTypedArray()
+    return any(*predicates)
+}
+
+/**
+ * Renders active route trajectories with a crisp halo casing underneath and official
+ * route-colored polylines on top (transfer routes slightly softer, direct/pinned routes bold).
+ */
+@Composable
+@MaplibreComposable
+private fun SelectionRouteLayers(
+    source: GeoJsonSource,
+    casingColor: Color,
+    fallbackColor: Color,
+) {
+    val routeConfig = TransitOverlayConfig.Selection.Routes
+    val routeColor  = feature["colorHex"].convertToColor(const(fallbackColor))
+    val isDirect    = feature["isDirect"].asBoolean(const(true))
+
+    LineLayer(
+        id = LAYER_SELECTION_ROUTE_CASING,
+        source = source,
+        color = const(casingColor),
+        cap = const(LineCap.Round),
+        join = const(LineJoin.Round),
+        opacity = const(routeConfig.casingOpacity),
+        width = interpolate(
+            type = linear(),
+            input = zoom(),
+            10f to const(routeConfig.casingWidthAtCity),
+            17f to const(routeConfig.casingWidthAtStreet),
+        ),
+    )
+
+    LineLayer(
+        id = LAYER_SELECTION_ROUTE_TRANSFER,
+        source = source,
+        filter = isDirect eq const(false),
+        color = routeColor,
+        cap = const(LineCap.Round),
+        join = const(LineJoin.Round),
+        opacity = const(routeConfig.transferOpacity),
+        width = interpolate(
+            type = linear(),
+            input = zoom(),
+            10f to const(routeConfig.transferWidthAtCity),
+            17f to const(routeConfig.transferWidthAtStreet),
+        ),
+    )
+
+    LineLayer(
+        id = LAYER_SELECTION_ROUTE_DIRECT,
+        source = source,
+        filter = isDirect eq const(true),
+        color = routeColor,
+        cap = const(LineCap.Round),
+        join = const(LineJoin.Round),
+        opacity = const(routeConfig.directOpacity),
+        width = interpolate(
+            type = linear(),
+            input = zoom(),
+            10f to const(routeConfig.directWidthAtCity),
+            17f to const(routeConfig.directWidthAtStreet),
+        ),
+    )
+}
+
+/**
+ * Highlights stops along active routes, intersecting transfer stations (amber beacon),
+ * and selected stations (accent beacon) across all zoom levels.
+ */
+@Composable
+@MaplibreComposable
+private fun SelectionStopHighlightLayers(
+    source: GeoJsonSource,
+    colors: TransitColors,
+) {
+    val stopsConfig = TransitOverlayConfig.Selection.Stops
+    val roleExpr    = feature["role"].asString(const(""))
+    val isTmExpr    = feature["isTm"].asBoolean(const(false))
+
+    // 1. Intermediate stops served by the active routes.
+    CircleLayer(
+        id = LAYER_SELECTION_ROUTE_STOPS,
+        source = source,
+        filter = roleExpr eq const("route_stop"),
+        color = switch(
+            condition(test = isTmExpr, output = const(colors.wagon)),
+            fallback = const(colors.sitp),
+        ),
+        strokeColor = const(colors.dotHalo),
+        strokeWidth = const(stopsConfig.routeStopStrokeWidth),
+        radius = interpolate(
+            type = linear(),
+            input = zoom(),
+            10f to const(stopsConfig.routeStopRadiusAtCity),
+            17f to const(stopsConfig.routeStopRadiusAtStreet),
+        ),
+    )
+
+    // 2. Intersecting transfer stations where routes meet (distinctive amber dual-ring).
+    CircleLayer(
+        id = LAYER_SELECTION_TRANSFER_HALO,
+        source = source,
+        filter = roleExpr eq const("transfer"),
+        color = const(colors.transferHighlight),
+        opacity = const(stopsConfig.transferHaloOpacity),
+        radius = interpolate(
+            type = linear(),
+            input = zoom(),
+            10f to const(stopsConfig.transferHaloRadiusAtCity),
+            17f to const(stopsConfig.transferHaloRadiusAtStreet),
+        ),
+    )
+
+    CircleLayer(
+        id = LAYER_SELECTION_TRANSFER_CORE,
+        source = source,
+        filter = roleExpr eq const("transfer"),
+        color = const(colors.transferHighlight),
+        strokeColor = const(colors.dotHalo),
+        strokeWidth = const(stopsConfig.transferCoreStrokeWidth),
+        radius = interpolate(
+            type = linear(),
+            input = zoom(),
+            10f to const(stopsConfig.transferCoreRadiusAtCity),
+            17f to const(stopsConfig.transferCoreRadiusAtStreet),
+        ),
+    )
+
+    // 3. User-selected stations/stops (prominent top-most anchor ring).
+    CircleLayer(
+        id = LAYER_SELECTION_SELECTED_HALO,
+        source = source,
+        filter = roleExpr eq const("selected"),
+        color = const(colors.selectedHighlight),
+        opacity = const(stopsConfig.selectedHaloOpacity),
+        radius = interpolate(
+            type = linear(),
+            input = zoom(),
+            10f to const(stopsConfig.selectedHaloRadiusAtCity),
+            17f to const(stopsConfig.selectedHaloRadiusAtStreet),
+        ),
+    )
+
+    CircleLayer(
+        id = LAYER_SELECTION_SELECTED_CORE,
+        source = source,
+        filter = roleExpr eq const("selected"),
+        color = const(colors.selectedHighlight),
+        strokeColor = const(colors.dotHalo),
+        strokeWidth = const(stopsConfig.selectedCoreStrokeWidth),
+        radius = interpolate(
+            type = linear(),
+            input = zoom(),
+            10f to const(stopsConfig.selectedCoreRadiusAtCity),
+            17f to const(stopsConfig.selectedCoreRadiusAtStreet),
+        ),
+    )
 }
 
 @Composable
@@ -866,5 +1136,56 @@ private fun AmenityIconSymbolLayer(
         iconTranslateAnchor = const(TranslateAnchor.Viewport),
         iconAllowOverlap = const(true),
         iconIgnorePlacement = const(true),
+    )
+}
+
+/**
+ * Renders the user's live position with a soft translucent halo and crisp dot whose radius
+ * scales smoothly with map zoom just like transit station markers.
+ */
+@Composable
+@MaplibreComposable
+private fun UserLocationLayers(
+    source: GeoJsonSource,
+    dotColor: Color,
+    strokeColor: Color,
+) {
+    val locConfig = TransitOverlayConfig.UserLocation
+
+    CircleLayer(
+        id = LAYER_USER_LOCATION_HALO,
+        source = source,
+        color = const(dotColor),
+        opacity = const(locConfig.haloOpacity),
+        radius = interpolate(
+            type = exponential(locConfig.radiusScaleCurve),
+            input = zoom(),
+            10f to const(locConfig.haloRadiusAtCity),
+            13f to const(locConfig.haloRadiusAtZoom13),
+            16f to const(locConfig.haloRadiusAtZoom16),
+            18.5f to const(locConfig.haloRadiusAtStreet),
+        ),
+    )
+
+    CircleLayer(
+        id = LAYER_USER_LOCATION_CORE,
+        source = source,
+        color = const(dotColor),
+        strokeColor = const(strokeColor),
+        strokeWidth = interpolate(
+            type = linear(),
+            input = zoom(),
+            10f to const(locConfig.strokeWidthAtCity),
+            15f to const(locConfig.strokeWidthAtMid),
+            18.5f to const(locConfig.strokeWidthAtStreet),
+        ),
+        radius = interpolate(
+            type = exponential(locConfig.radiusScaleCurve),
+            input = zoom(),
+            10f to const(locConfig.coreRadiusAtCity),
+            13f to const(locConfig.coreRadiusAtZoom13),
+            16f to const(locConfig.coreRadiusAtZoom16),
+            18.5f to const(locConfig.coreRadiusAtStreet),
+        ),
     )
 }

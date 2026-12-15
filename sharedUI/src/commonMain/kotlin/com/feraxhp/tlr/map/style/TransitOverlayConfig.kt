@@ -206,4 +206,73 @@ object TransitOverlayConfig {
         val widthAtNeighborhoodZoom = 1.1.dp
         val widthAtStreetZoom       = 1.6.dp
     }
+
+    /**
+     * Active selection overlays: route trajectories, route stop highlights, transfer
+     * intersection beacons, and selected station rings.
+     */
+    object Selection {
+        /** Distinct high-visibility accent for transfer intersection stations. */
+        val transferHighlightSeed = Color(0xFFF59E0B)
+
+        object Routes {
+            const val directOpacity   = 0.92f
+            const val transferOpacity = 0.78f
+            const val casingOpacity   = 0.85f
+
+            val casingWidthAtCity   = 5.6.dp
+            val casingWidthAtStreet = 9.0.dp
+
+            val directWidthAtCity   = 3.4.dp
+            val directWidthAtStreet = 5.6.dp
+
+            val transferWidthAtCity   = 2.6.dp
+            val transferWidthAtStreet = 4.4.dp
+        }
+
+        object Stops {
+            val routeStopRadiusAtCity   = 3.2.dp
+            val routeStopRadiusAtStreet = 5.6.dp
+            val routeStopStrokeWidth    = 1.4.dp
+
+            val transferHaloRadiusAtCity   = 10.5.dp
+            val transferHaloRadiusAtStreet = 15.0.dp
+            const val transferHaloOpacity  = 0.34f
+            val transferCoreRadiusAtCity   = 5.6.dp
+            val transferCoreRadiusAtStreet = 8.4.dp
+            val transferCoreStrokeWidth    = 2.2.dp
+
+            val selectedHaloRadiusAtCity   = 11.5.dp
+            val selectedHaloRadiusAtStreet = 16.0.dp
+            const val selectedHaloOpacity  = 0.28f
+            val selectedCoreRadiusAtCity   = 6.2.dp
+            val selectedCoreRadiusAtStreet = 9.0.dp
+            val selectedCoreStrokeWidth    = 2.4.dp
+        }
+    }
+
+    /**
+     * Live user location dot and subtle translucent halo, scaled with the same exponential
+     * zoom curve as transit stations so it stays compact at city zoom and crisp up close.
+     */
+    object UserLocation {
+        val colorSeed = Color(0xFF2979FF)
+
+        const val radiusScaleCurve = 1.35f
+        const val haloOpacity      = 0.24f
+
+        val coreRadiusAtCity   = 2.6.dp
+        val coreRadiusAtZoom13 = 3.8.dp
+        val coreRadiusAtZoom16 = 5.4.dp
+        val coreRadiusAtStreet = 7.4.dp
+
+        val haloRadiusAtCity   = 5.4.dp
+        val haloRadiusAtZoom13 = 7.8.dp
+        val haloRadiusAtZoom16 = 11.2.dp
+        val haloRadiusAtStreet = 15.0.dp
+
+        val strokeWidthAtCity   = 1.0.dp
+        val strokeWidthAtMid    = 1.6.dp
+        val strokeWidthAtStreet = 2.2.dp
+    }
 }

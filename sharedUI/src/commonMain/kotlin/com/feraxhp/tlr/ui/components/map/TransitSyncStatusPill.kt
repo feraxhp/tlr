@@ -1,0 +1,266 @@
+package com.feraxhp.tlr.ui.components.map
+
+import kotlin.time.Duration.Companion.milliseconds
+import kotlinx.coroutines.delay
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.clickable
+import androidx.compose.material.icons.rounded.CloudDone
+import androidx.compose.material.icons.rounded.CloudOff
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.togetherWith
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.fadeIn
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.material.icons.Icons
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+
+import com.feraxhp.tlr.transit.TransitSyncState
+
+
+private val UPDATED_TOAST_DURATION = 2_200.milliseconds
+
+private enum class SyncBannerMode {
+    Hidden,
+    Checking,
+    Downloading,
+    OfflineCached,
+    OfflineEmpty,
+    Updated,
+}
+
+/**
+ * Compact top-start status pill surfacing transit dataset synchronization progress and
+ * clear offline/cached fallback feedback with one-tap retry.
+ */
+@Composable
+fun TransitSyncStatusPill(
+    syncState: TransitSyncState,
+    onRetry: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var dismissedOfflineBanner by remember { mutableStateOf(false) }
+    var hadDownloadOrError     by remember { mutableStateOf(false) }
+    var showUpdatedBriefly     by remember { mutableStateOf(false) }
+
+    LaunchedEffect(syncState) {
+        when (syncState) {
+            TransitSyncState.Idle -> Unit
+            TransitSyncState.Checking -> {
+                dismissedOfflineBanner = false
+            }
+            TransitSyncState.Downloading -> {
+                dismissedOfflineBanner = false
+                hadDownloadOrError = true
+                showUpdatedBriefly = false
+            }
+            is TransitSyncState.Error -> {
+                hadDownloadOrError = true
+                showUpdatedBriefly = false
+            }
+            TransitSyncState.UpToDate -> {
+                dismissedOfflineBanner = false
+                if (hadDownloadOrError) {
+                    hadDownloadOrError = false
+                    showUpdatedBriefly = true
+                    delay(UPDATED_TOAST_DURATION)
+                    showUpdatedBriefly = false
+                }
+            }
+        }
+    }
+
+    val bannerMode = when (syncState) {
+        TransitSyncState.Idle        -> SyncBannerMode.Hidden
+        TransitSyncState.Checking    -> SyncBannerMode.Checking
+        TransitSyncState.Downloading -> SyncBannerMode.Downloading
+        TransitSyncState.UpToDate    -> if (showUpdatedBriefly) SyncBannerMode.Updated else SyncBannerMode.Hidden
+        is TransitSyncState.Error    -> when {
+            !syncState.hasCachedData -> SyncBannerMode.OfflineEmpty
+            dismissedOfflineBanner   -> SyncBannerMode.Hidden
+            else                     -> SyncBannerMode.OfflineCached
+        }
+    }
+
+    AnimatedVisibility(
+        visible = bannerMode != SyncBannerMode.Hidden,
+        enter = slideInVertically(
+            animationSpec = tween(durationMillis = 200),
+            initialOffsetY = { -it },
+        ) + fadeIn(animationSpec = tween(durationMillis = 160)),
+        exit = slideOutVertically(
+            animationSpec = tween(durationMillis = 180),
+            targetOffsetY = { -it },
+        ) + fadeOut(animationSpec = tween(durationMillis = 140)),
+        modifier = modifier,
+    ) {
+        AnimatedContent(
+            targetState = bannerMode,
+            transitionSpec = {
+                fadeIn(animationSpec = tween(150)) togetherWith fadeOut(animationSpec = tween(120))
+            },
+            label = "transit_sync_status_pill",
+        ) { mode ->
+            SyncBannerSurface(
+                mode = mode,
+                onRetry = onRetry,
+                onDismissOffline = { dismissedOfflineBanner = true },
+            )
+        }
+    }
+}
+
+@Composable
+private fun SyncBannerSurface(
+    mode: SyncBannerMode,
+    onRetry: () -> Unit,
+    onDismissOffline: () -> Unit,
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    val containerColor = when (mode) {
+        SyncBannerMode.OfflineEmpty  -> colorScheme.errorContainer
+        SyncBannerMode.OfflineCached -> colorScheme.tertiaryContainer
+        SyncBannerMode.Downloading   -> colorScheme.secondaryContainer
+        SyncBannerMode.Updated       -> colorScheme.primaryContainer
+        SyncBannerMode.Checking,
+        SyncBannerMode.Hidden,
+        -> colorScheme.surfaceContainerHigh
+    }
+    val contentColor = when (mode) {
+        SyncBannerMode.OfflineEmpty  -> colorScheme.onErrorContainer
+        SyncBannerMode.OfflineCached -> colorScheme.onTertiaryContainer
+        SyncBannerMode.Downloading   -> colorScheme.onSecondaryContainer
+        SyncBannerMode.Updated       -> colorScheme.onPrimaryContainer
+        SyncBannerMode.Checking,
+        SyncBannerMode.Hidden,
+        -> colorScheme.onSurfaceVariant
+    }
+
+    val isRetryableOffline = (mode == SyncBannerMode.OfflineEmpty) || (mode == SyncBannerMode.OfflineCached)
+    val label = when (mode) {
+        SyncBannerMode.Checking      -> "Verificando mapa…"
+        SyncBannerMode.Downloading   -> "Actualizando estaciones…"
+        SyncBannerMode.OfflineCached -> "Sin conexión · En caché"
+        SyncBannerMode.OfflineEmpty  -> "Sin conexión · Reintentar"
+        SyncBannerMode.Updated       -> "Mapa actualizado"
+        SyncBannerMode.Hidden        -> ""
+    }
+
+    Surface(
+        shape = CircleShape,
+        color = containerColor,
+        contentColor = contentColor,
+        shadowElevation = 4.dp,
+        tonalElevation = 2.dp,
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier
+                .then(
+                    if (mode == SyncBannerMode.OfflineEmpty) {
+                        Modifier
+                            .clip(CircleShape)
+                            .clickable(onClick = onRetry)
+                    } else {
+                        Modifier
+                    },
+                )
+                .padding(
+                    start = 12.dp,
+                    end = if (mode == SyncBannerMode.OfflineCached) 4.dp else 12.dp,
+                    top = 7.dp,
+                    bottom = 7.dp,
+                ),
+        ) {
+            when (mode) {
+                SyncBannerMode.Checking,
+                SyncBannerMode.Downloading,
+                -> {
+                    CircularProgressIndicator(
+                        strokeWidth = 2.dp,
+                        color = contentColor,
+                        modifier = Modifier.size(14.dp),
+                    )
+                }
+                SyncBannerMode.OfflineCached,
+                SyncBannerMode.OfflineEmpty,
+                -> {
+                    Icon(
+                        imageVector = Icons.Rounded.CloudOff,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+                SyncBannerMode.Updated -> {
+                    Icon(
+                        imageVector = Icons.Rounded.CloudDone,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+                SyncBannerMode.Hidden -> Unit
+            }
+
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+
+            if (isRetryableOffline) {
+                IconButton(
+                    onClick = onRetry,
+                    modifier = Modifier.size(26.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Refresh,
+                        contentDescription = "Reintentar sincronización",
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+            }
+
+            if (mode == SyncBannerMode.OfflineCached) {
+                IconButton(
+                    onClick = onDismissOffline,
+                    modifier = Modifier.size(26.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = "Ocultar aviso sin conexión",
+                        modifier = Modifier.size(15.dp),
+                    )
+                }
+            }
+        }
+    }
+}

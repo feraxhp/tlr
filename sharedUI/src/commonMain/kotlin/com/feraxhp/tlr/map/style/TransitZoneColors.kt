@@ -64,4 +64,52 @@ object TransitZoneColors {
         case(label = listOf("B", "C", "K"), output = const(darkInk)),
         fallback = const(lightInk),
     )
+
+    /**
+     * Returns the official Bogotá transit zone [Color] for [zoneLetter] (`A`..`M`), or `null`
+     * when unrecognized.
+     */
+    fun colorForZone(zoneLetter: String): Color? = when (zoneLetter.trim().uppercase()) {
+        "A"  -> zoneA
+        "B"  -> zoneB
+        "C"  -> zoneC
+        "D"  -> zoneD
+        "E"  -> zoneE
+        "F"  -> zoneF
+        "G"  -> zoneG
+        "H"  -> zoneH
+        "J"  -> zoneJ
+        "K"  -> zoneK
+        "L"  -> zoneL
+        "M"  -> zoneM
+        else -> null
+    }
+
+    /**
+     * Parses a `#RRGGBB` or `#AARRGGBB` hex string into a Compose [Color], returning [fallback]
+     * if malformed.
+     */
+    fun parseHexColor(
+        hex: String,
+        fallback: Color,
+    ): Color {
+        val cleaned = hex.trim().removePrefix("#")
+        val value   = cleaned.toLongOrNull(16) ?: return fallback
+        return when (cleaned.length) {
+            6    -> Color((0xFF00_0000L or value).toInt())
+            8    -> Color(value.toInt())
+            else -> fallback
+        }
+    }
+
+    /**
+     * Computes high-contrast foreground ink (`darkInk` or `lightInk`) for text drawn over
+     * a colored route pill or zone badge background.
+     */
+    fun contrastingInk(background: Color): Color {
+        val luminance = (0.299f * background.red) +
+            (0.587f * background.green) +
+            (0.114f * background.blue)
+        return if (luminance > 0.62f) darkInk else lightInk
+    }
 }

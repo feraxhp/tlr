@@ -29,6 +29,31 @@ data class TransitGeoJsonBundle(
 )
 
 /**
+ * Lightweight, dynamically rebuilt GeoJSON collections for active route trajectories
+ * and highlighted stops (selected stations, transfer intersections, and route stops).
+ *
+ * Kept separate from [TransitGeoJsonBundle] so tapping a station never re-serializes
+ * the full static network of 7,400+ SITP stops and TransMilenio 3D footprints.
+ */
+@Immutable
+data class SelectionGeoJsonBundle(
+    val routesJson: String = EMPTY_COLLECTION,
+    val stopsJson: String  = EMPTY_COLLECTION,
+)
+
+/**
+ * Lightweight geographic point for any TransMilenio station or SITP stop keyed by canonical `stopKey`.
+ */
+@Immutable
+data class StopLocation(
+    val stopKey: String,
+    val name: String,
+    val longitude: Double,
+    val latitude: Double,
+    val isTm: Boolean,
+)
+
+/**
  * Serializes cached Room transit entities into compact GeoJSON feature collections
  * ready to feed directly into MapLibre `GeoJsonData.JsonString`.
  *
@@ -269,6 +294,7 @@ object TransitGeoJson {
                     lat = stop.latitude,
                 ) {
                     appendJsonField("id", stop.objectId, first = true)
+                    appendJsonField("stopKey", sitpStopKey(stop.cenefa))
                     appendJsonField("cenefa", stop.cenefa)
                     appendJsonField("name", stop.name)
                 }
@@ -374,6 +400,124 @@ object TransitGeoJson {
         }
         return best
     }
+
+    /**
+     * Serializes the currently active route segments (clipped strictly between origin/transfer/
+     * destination stops when applicable) and highlighted stops into compact GeoJSON collections
+     * for the MapLibre selection overlay layers.
+     */
+    fun buildSelectionBundle(
+        activeSegments: List<ActiveRouteSegment>,
+        selectedStopKeys: Set<String>,
+        transferStopKeys: Set<String>,
+        routeStopKeys: Set<String>,
+        stopLocations: Map<String, StopLocation>,
+    ): SelectionGeoJsonBundle {
+        if (activeSegments.isEmpty() && selectedStopKeys.isEmpty() && transferStopKeys.isEmpty()) {
+            return SelectionGeoJsonBundle()
+        }
+
+        return SelectionGeoJsonBundle(
+            routesJson = buildSelectedRoutesGeoJson(activeSegments, stopLocations),
+            stopsJson  = buildHighlightedStopsGeoJson(
+                selectedStopKeys = selectedStopKeys,
+                transferStopKeys = transferStopKeys,
+                routeStopKeys = routeStopKeys,
+                stopLocations = stopLocations,
+            ),
+        )
+    }
+
+    private fun buildSelectedRoutesGeoJson(
+        activeSegments: List<ActiveRouteSegment>,
+        stopLocations: Map<String, StopLocation>,
+    ): String {
+        if (activeSegments.isEmpty()) return EMPTY_COLLECTION
+
+        // Draw secondary segments first and primary/direct segments last so primary paths stay on top.
+        val ordered = activeSegments.sortedBy { if (it.isPrimary) 1 else 0 }
+
+        return buildString(capacity = ordered.size * 1024) {
+            append("""{"type":"FeatureCollection","features":[""")
+            var count = 0
+            ordered.forEach { segment ->
+                val route     = segment.route
+                val rawCoords = decodePolyline(route.encodedPolyline)
+                val coords    = if (segment.fromStopKey != null && segment.toStopKey != null) {
+                    val fromLoc = stopLocations[segment.fromStopKey]
+                    val toLoc   = stopLocations[segment.toStopKey]
+                    val clipped = if (fromLoc != null && toLoc != null && rawCoords.size >= 2) {
+                        clipPolylineBetween(rawCoords, fromLoc, toLoc)
+                    } else {
+                        emptyList()
+                    }
+                    clipped.ifEmpty {
+                        segment.stopKeys.mapNotNull { key ->
+                            stopLocations[key]?.let { it.longitude to it.latitude }
+                        }
+                    }
+                } else {
+                    rawCoords.ifEmpty {
+                        segment.stopKeys.mapNotNull { key ->
+                            stopLocations[key]?.let { it.longitude to it.latitude }
+                        }
+                    }
+                }
+                if (coords.size < 2) return@forEach
+
+                if (count++ > 0) append(',')
+                append("""{"type":"Feature","geometry":{"type":"LineString","coordinates":[""")
+                coords.forEachIndexed { i, (lon, lat) ->
+                    if (i > 0) append(',')
+                    append('[').append(lon).append(',').append(lat).append(']')
+                }
+                append("""]},"properties":{""")
+                appendJsonField("routeId", route.id, first = true)
+                appendJsonField("shortName", route.shortName)
+                appendJsonField("colorHex", route.colorHex)
+                appendJsonField("isDirect", segment.isPrimary)
+                append("}}")
+            }
+            append("]}")
+        }
+    }
+
+    private fun buildHighlightedStopsGeoJson(
+        selectedStopKeys: Set<String>,
+        transferStopKeys: Set<String>,
+        routeStopKeys: Set<String>,
+        stopLocations: Map<String, StopLocation>,
+    ): String {
+        val allKeys = LinkedHashSet<String>(
+            routeStopKeys.size + transferStopKeys.size + selectedStopKeys.size,
+        )
+        allKeys.addAll(routeStopKeys)
+        allKeys.addAll(transferStopKeys)
+        allKeys.addAll(selectedStopKeys)
+        if (allKeys.isEmpty()) return EMPTY_COLLECTION
+
+        return buildString(capacity = allKeys.size * 140) {
+            append("""{"type":"FeatureCollection","features":[""")
+            var count = 0
+            allKeys.forEach { key ->
+                val location = stopLocations[key] ?: return@forEach
+                val role = when (key) {
+                    in selectedStopKeys -> "selected"
+                    in transferStopKeys -> "transfer"
+                    else                -> "route_stop"
+                }
+
+                if (count++ > 0) append(',')
+                appendPointFeature(lon = location.longitude, lat = location.latitude) {
+                    appendJsonField("stopKey", location.stopKey, first = true)
+                    appendJsonField("role", role)
+                    appendJsonField("name", location.name)
+                    appendJsonField("isTm", location.isTm)
+                }
+            }
+            append("]}")
+        }
+    }
 }
 
 private data class LinkedStation(
@@ -382,7 +526,7 @@ private data class LinkedStation(
     val isPortal: Boolean,
 )
 
-private fun resolveStationZoneLetter(
+internal fun resolveStationZoneLetter(
     station: TmStationEntity,
     letterByTrunkId: Map<String, String>,
 ): String {
@@ -420,8 +564,8 @@ private fun extrusionHeightFor(sectionCategory: String): Double = when (sectionC
     else       -> 2.2
 }
 
-private fun TmStationEntity.canonicalKey(): String {
-    return stationNumber.ifBlank { "tm:$objectId" }
+internal fun TmStationEntity.canonicalKey(): String {
+    return tmStopKey(stationNumber = stationNumber, fallbackObjectId = objectId)
 }
 
 private fun TmStationEntity.isPortal(): Boolean {

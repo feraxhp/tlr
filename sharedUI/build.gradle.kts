@@ -51,6 +51,7 @@ kotlin {
         }
 
         androidMain.dependencies {
+            implementation(libs.androidx.activityCompose)
             implementation(libs.androidx.sqlite.bundled)
             implementation(libs.kotlinx.coroutines.android)
             implementation(libs.ktor.client.okhttp)

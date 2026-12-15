@@ -26,7 +26,10 @@ sealed interface TransitSyncState {
     data object Checking : TransitSyncState
     data object Downloading : TransitSyncState
     data object UpToDate : TransitSyncState
-    data class Error(val message: String) : TransitSyncState
+    data class Error(
+        val message: String,
+        val hasCachedData: Boolean,
+    ) : TransitSyncState
 }
 
 /**
@@ -139,7 +142,13 @@ class TransitRepository(
             }
         } catch (error: Exception) {
             Logger.w(throwable = error, tag = TAG) { "Transit sync failed; retaining cached data." }
-            _syncState.value = TransitSyncState.Error(error.message ?: "Sync failed")
+            val hasCache = runCatching {
+                (dao.countTmStations() > 0) || (dao.countSitpStops() > 0)
+            }.getOrDefault(false)
+            _syncState.value = TransitSyncState.Error(
+                message = error.message ?: "Sync failed",
+                hasCachedData = hasCache,
+            )
         }
     }
 
