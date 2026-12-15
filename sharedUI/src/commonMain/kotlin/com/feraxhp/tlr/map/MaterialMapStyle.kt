@@ -9,6 +9,8 @@ import androidx.compose.ui.graphics.Color
 
 import org.maplibre.compose.style.BaseStyle
 
+import com.feraxhp.tlr.map.style.addPedestrianBridgeLayers
+import com.feraxhp.tlr.map.style.addPedestrianTunnelLayers
 import com.feraxhp.tlr.map.style.mapLoadBackgroundColor
 import com.feraxhp.tlr.map.style.addBackgroundLayer
 import com.feraxhp.tlr.map.style.addBoundaryLayers
@@ -60,8 +62,10 @@ object MaterialMapStyle {
                 addWaterLayers(source, palette)
                 addAerowayLayers(source, palette)
                 addBuildingLayer(source, palette)
+                addPedestrianTunnelLayers(source, palette)
                 addRoadLayers(source, palette, isDark)
                 addRailLayers(source, palette)
+                addPedestrianBridgeLayers(source, palette)
                 addBoundaryLayers(source, palette)
                 addLabelLayers(source, palette)
             }

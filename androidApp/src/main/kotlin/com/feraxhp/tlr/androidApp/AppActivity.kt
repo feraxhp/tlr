@@ -27,6 +27,9 @@ import kotlinx.coroutines.Job
 import com.feraxhp.tlr.App
 import com.feraxhp.tlr.data.getReadDatabase
 import com.feraxhp.tlr.reader.TuLlaveReader
+import com.feraxhp.tlr.transit.TransitRepository
+import com.feraxhp.tlr.transit.data.getTransitDatabase
+import com.feraxhp.tlr.viewModel.MapVM
 import com.feraxhp.tlr.viewModel.ProgressType
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -36,6 +39,7 @@ import kotlin.time.Duration.Companion.milliseconds
 class AppActivity : ComponentActivity() {
     private var nfcAdapter: NfcAdapter? = null
     private val readVM: ReadVM by viewModels { ReadVMFactory(application) }
+    private val mapVM: MapVM by viewModels { MapVMFactory(application) }
 
     private var nfcStatePollingJob: Job? = null
     private var isReading = false
@@ -52,7 +56,7 @@ class AppActivity : ComponentActivity() {
 
         enableEdgeToEdge()
         setContent {
-            App(readVM)
+            App(readVM = readVM, mapVM = mapVM)
 
             LaunchedEffect(nfcAdapter) {
                 nfcAdapter?.let { readVM.changeNfcStatus(it.isEnabled) }
@@ -174,6 +178,19 @@ class ReadVMFactory(val application: Application) : ViewModelProvider.Factory {
 
             @Suppress("UNCHECKED_CAST")
             return ReadVM(database) as T
+        }
+        throw IllegalArgumentException("Unknown ViewModel class")
+    }
+}
+
+class MapVMFactory(val application: Application) : ViewModelProvider.Factory {
+    override fun <T : ViewModel> create(modelClass: Class<T>): T {
+        if (modelClass.isAssignableFrom(MapVM::class.java)) {
+            val database = getTransitDatabase(application)
+            val repository = TransitRepository(database)
+
+            @Suppress("UNCHECKED_CAST")
+            return MapVM(repository) as T
         }
         throw IllegalArgumentException("Unknown ViewModel class")
     }

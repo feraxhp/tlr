@@ -47,7 +47,9 @@ import com.feraxhp.tlr.ui.components.NfcCard
 import com.feraxhp.tlr.navigation.Screens.Home
 import com.feraxhp.tlr.navigation.Screens
 import com.feraxhp.tlr.viewModel.LocalReadVM
+import com.feraxhp.tlr.viewModel.LocalMapVM
 import com.feraxhp.tlr.viewModel.ReadVM
+import com.feraxhp.tlr.viewModel.MapVM
 
 
 private val BackStackSaver = Saver<NavBackStack<NavKey>, String>(
@@ -64,15 +66,21 @@ private val BackStackSaver = Saver<NavBackStack<NavKey>, String>(
 
 @Preview
 @Composable
-fun App(readVM: ReadVM? = null) = DynamicTheme {
-    if (readVM == null) return@DynamicTheme
+fun App(
+    readVM: ReadVM? = null,
+    mapVM: MapVM? = null,
+) = DynamicTheme {
+    if (readVM == null || mapVM == null) return@DynamicTheme
 
     val backStack = rememberSaveableNavBackStack(Home)
     val currentScreen = backStack.lastOrNull()
     val showFloatingBar = currentScreen == Home
     val selectedTab = if (currentScreen == Screens.Map) FloatingNavTab.Map else FloatingNavTab.Home
 
-    CompositionLocalProvider(LocalReadVM provides readVM) {
+    CompositionLocalProvider(
+        LocalReadVM provides readVM,
+        LocalMapVM provides mapVM,
+    ) {
         Box(modifier = Modifier.fillMaxSize()) {
             Navigator(backStack = backStack) {
                 homeEntry()

@@ -1,6 +1,7 @@
 package com.feraxhp.tlr.map.style
 
 import kotlinx.serialization.json.JsonArrayBuilder
+import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.putJsonObject
 import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.addJsonArray
@@ -138,20 +139,80 @@ internal fun JsonArrayBuilder.addBuildingLayer(source: String, palette: MapPalet
     }
 }
 
+internal fun JsonArrayBuilder.addPedestrianTunnelLayers(source: String, palette: MapPalette) {
+    val tunnelFilter = buildJsonArray {
+        add("all")
+        add(lineFilter())
+        add(classMatch("path"))
+        addJsonArray {
+            add("==")
+            addJsonArray { add("get"); add("brunnel") }
+            add("tunnel")
+        }
+    }
+
+    addVectorLayer(id = "tunnel_pedestrian_casing", type = "line", source = source, sourceLayer = "transportation") {
+        put("minzoom", 14)
+        put("filter", tunnelFilter)
+        putJsonObject("layout") {
+            put("line-cap", "butt")
+            put("line-join", "round")
+        }
+        putJsonObject("paint") {
+            put("line-color", palette.pedestrianTunnelCasing)
+            put("line-width", expZoom(1.4, 14 to 2.2, 16 to 4.2, 18 to 7.4))
+            putJsonArray("line-dasharray") { add(2.0); add(1.5) }
+        }
+    }
+
+    addVectorLayer(id = "tunnel_pedestrian", type = "line", source = source, sourceLayer = "transportation") {
+        put("minzoom", 14)
+        put("filter", tunnelFilter)
+        putJsonObject("layout") {
+            put("line-cap", "butt")
+            put("line-join", "round")
+        }
+        putJsonObject("paint") {
+            put("line-color", palette.pedestrianTunnel)
+            put("line-width", expZoom(1.4, 14 to 1.3, 16 to 2.8, 18 to 5.2))
+            putJsonArray("line-dasharray") { add(2.0); add(1.5) }
+        }
+    }
+}
+
 internal fun JsonArrayBuilder.addRoadLayers(
     source: String,
     palette: MapPalette,
     isDark: Boolean,
 ) {
-    addRoadLine(
-        id = "road_path",
-        source = source,
-        classes = listOf("path"),
-        minZoom = 14,
-        color = palette.path,
-        width = expZoom(1.3, 14 to 0.9, 18 to 3.5),
-        dashArray = listOf(2.0, 2.0),
-    )
+    // Surface walkways only; pedestrian bridges and tunnels have dedicated elevation layers.
+    addVectorLayer(id = "road_path", type = "line", source = source, sourceLayer = "transportation") {
+        put("minzoom", 14)
+        putJsonArray("filter") {
+            add("all")
+            add(lineFilter())
+            add(classMatch("path"))
+            addJsonArray {
+                add("!=")
+                addJsonArray { add("get"); add("brunnel") }
+                add("bridge")
+            }
+            addJsonArray {
+                add("!=")
+                addJsonArray { add("get"); add("brunnel") }
+                add("tunnel")
+            }
+        }
+        putJsonObject("layout") {
+            put("line-cap", "round")
+            put("line-join", "round")
+        }
+        putJsonObject("paint") {
+            put("line-color", palette.path)
+            put("line-width", expZoom(1.3, 14 to 0.9, 18 to 3.5))
+            putJsonArray("line-dasharray") { add(2.0); add(2.0) }
+        }
+    }
 
     if (!isDark) {
         addRoadLine(
@@ -246,6 +307,45 @@ internal fun JsonArrayBuilder.addRailLayers(source: String, palette: MapPalette)
         width = expZoom(1.3, 12 to 0.9, 18 to 2.8),
         dashArray = listOf(3.0, 3.0),
     )
+}
+
+internal fun JsonArrayBuilder.addPedestrianBridgeLayers(source: String, palette: MapPalette) {
+    val bridgeFilter = buildJsonArray {
+        add("all")
+        add(lineFilter())
+        add(classMatch("path"))
+        addJsonArray {
+            add("==")
+            addJsonArray { add("get"); add("brunnel") }
+            add("bridge")
+        }
+    }
+
+    addVectorLayer(id = "bridge_pedestrian_casing", type = "line", source = source, sourceLayer = "transportation") {
+        put("minzoom", 14)
+        put("filter", bridgeFilter)
+        putJsonObject("layout") {
+            put("line-cap", "butt")
+            put("line-join", "round")
+        }
+        putJsonObject("paint") {
+            put("line-color", palette.pedestrianBridgeCasing)
+            put("line-width", expZoom(1.4, 14 to 2.4, 16 to 4.6, 18 to 8.4))
+        }
+    }
+
+    addVectorLayer(id = "bridge_pedestrian", type = "line", source = source, sourceLayer = "transportation") {
+        put("minzoom", 14)
+        put("filter", bridgeFilter)
+        putJsonObject("layout") {
+            put("line-cap", "butt")
+            put("line-join", "round")
+        }
+        putJsonObject("paint") {
+            put("line-color", palette.pedestrianBridge)
+            put("line-width", expZoom(1.4, 14 to 1.4, 16 to 3.0, 18 to 6.0))
+        }
+    }
 }
 
 internal fun JsonArrayBuilder.addBoundaryLayers(source: String, palette: MapPalette) {

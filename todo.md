@@ -1,0 +1,9 @@
+# Deuda técnica y pendientes
+
+- [ ] Hacer la screen de settings
+- [ ] Agregar los créditos a MapLibre, OpenStreetMap, OpenFreeMap y TransMilenio S.A. en settings
+- [ ] Añadir una configuración para revisar/forzar la actualización de los datos de estaciones y paraderos desde settings
+- [ ] Agregar TopAppBar flotante en la pantalla del mapa y mejorar la navegación de regreso a Inicio
+- [ ] Hacer clicables las estaciones de TransMilenio (al tocar cualquier vagón o polígono, resaltar toda la estación completa usando `stationKey` y mostrar sus detalles/rutas) y paraderos SITP para mostrar las rutas que paran ahí
+- [ ] Agregar un botón/tip de leyenda en el mapa para explicar el significado de cada color de área e ícono (vagones, entradas/taquillas, pasillos internos, túneles/conexiones de transferencia, plataformas de portal, edificios de portal, puentes/túneles peatonales, paraderos SITP, biciparqueaderos y Wi-Fi)
+- [ ] Migrar los tiles base del mapa a un CDN propio con extracto de Bogotá actualizado periódicamente

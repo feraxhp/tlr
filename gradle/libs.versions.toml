@@ -21,6 +21,7 @@ sqliteBundled = "2.7.0"
 kotlinx-serialization = "1.11.0"
 navigation = "0.1.1"
 maplibre-compose = "0.21.0"
+ktor = "3.6.2"
 
 [libraries]
 
@@ -55,6 +56,8 @@ material-icons-extended = { module = "org.jetbrains.compose.material:material-ic
 androidx-sqlite-bundled = { group = "androidx.sqlite", name = "sqlite-bundled", version.ref = "sqliteBundled" }
 maplibre-compose = { module = "org.maplibre.compose:maplibre-compose", version.ref = "maplibre-compose" }
 maplibre-compose-runtime-opengl-android = { module = "org.maplibre.compose:maplibre-compose-runtime-opengl-android", version.ref = "maplibre-compose" }
+ktor-client-core = { module = "io.ktor:ktor-client-core", version.ref = "ktor" }
+ktor-client-okhttp = { module = "io.ktor:ktor-client-okhttp", version.ref = "ktor" }
 
 
 [plugins]
