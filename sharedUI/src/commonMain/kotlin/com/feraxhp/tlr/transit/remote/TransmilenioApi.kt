@@ -16,8 +16,10 @@ import io.ktor.client.request.get
 import io.ktor.client.HttpClient
 import io.ktor.http.isSuccess
 
+import com.feraxhp.tlr.transit.data.entities.TmTrunkLineEntity
 import com.feraxhp.tlr.transit.data.entities.TmStationEntity
 import com.feraxhp.tlr.transit.data.entities.SitpStopEntity
+import com.feraxhp.tlr.transit.data.entities.SitpZoneEntity
 import com.feraxhp.tlr.transit.data.entities.TmWagonEntity
 
 
@@ -33,14 +35,16 @@ class TransmilenioApi(
     companion object {
         private const val BASE_URL = "https://gis.transmilenio.gov.co/arcgis/rest/services"
 
-        private const val TM_STATIONS_QUERY = "$BASE_URL/Troncal/consulta_estaciones_troncales/FeatureServer/0/query"
-        private const val TM_WAGONS_QUERY   = "$BASE_URL/Troncal/consulta_esquemas_estaciones/FeatureServer/0/query"
-        private const val SITP_STOPS_QUERY  = "$BASE_URL/Zonal/consulta_paraderos_zonales/MapServer/0/query"
+        private const val TM_STATIONS_QUERY    = "$BASE_URL/Troncal/consulta_estaciones_troncales/FeatureServer/0/query"
+        private const val TM_WAGONS_QUERY      = "$BASE_URL/Troncal/consulta_esquemas_estaciones/FeatureServer/0/query"
+        private const val TM_TRUNK_LINES_QUERY = "$BASE_URL/Troncal/consulta_trazados_troncales/FeatureServer/0/query"
+        private const val SITP_STOPS_QUERY     = "$BASE_URL/Zonal/consulta_paraderos_zonales/MapServer/0/query"
+        private const val SITP_ZONES_QUERY     = "$BASE_URL/Tecnica/consulta_zonas_SITP_nuevas/FeatureServer/0/query"
 
         private const val TM_STATIONS_WHERE = "numero_vagones_estacion > 0"
         private const val WAGONS_WHERE      = "secciontipo <> 'Externa' AND tipo <> 'Externa'"
 
-        private const val TM_STATIONS_STATS =
+        private const val EDIT_COUNT_STATS =
             """[{"statisticType":"max","onStatisticField":"last_edited_date","outStatisticFieldName":"max_edit"},""" +
                 """{"statisticType":"count","onStatisticField":"objectid","outStatisticFieldName":"total"}]"""
 
@@ -56,22 +60,28 @@ class TransmilenioApi(
                 """{"statisticType":"sum","onStatisticField":"longitud","outStatisticFieldName":"sum_lon"}]"""
 
         private const val TM_STATIONS_FIELDS =
-            "objectid,numero_estacion,nombre_estacion,troncal_estacion,ubicacion_estacion," +
-                "tipo_estacion,numero_vagones_estacion,biciestacion_estacion," +
+            "objectid,numero_estacion,nombre_estacion,troncal_estacion,id_trazado_troncal," +
+                "ubicacion_estacion,tipo_estacion,numero_vagones_estacion,biciestacion_estacion," +
                 "biciparqueadero_estacion,capacidad_biciestacion_estacion,componente_wifi"
 
         private const val TM_WAGONS_FIELDS =
             "objectid,idestacion,estacion,troncal,secciontipo,tipo,nombre,id_vagon,id_plataforma"
 
+        private const val TM_TRUNK_LINES_FIELDS =
+            "objectid,id_trazado_troncal,nombre_trazado_troncal,letra_trazado_troncal,troncal,tipo_trazado"
+
         private const val SITP_STOPS_FIELDS =
             "objectid,cenefa,nombre,direccion_bandera,localidad,zonas_nuevas,latitud,longitud"
+
+        private const val SITP_ZONES_FIELDS =
+            "objectid,letra,nombre,zona,color_hexadecimal"
     }
 
     suspend fun fetchTmStationsFingerprint(): String {
-        val attrs = fetchStatisticsAttributes(TM_STATIONS_QUERY, TM_STATIONS_WHERE, TM_STATIONS_STATS)
+        val attrs = fetchStatisticsAttributes(TM_STATIONS_QUERY, TM_STATIONS_WHERE, EDIT_COUNT_STATS)
         val maxEdit = attrs.longValue("max_edit") ?: 0L
         val total = attrs.doubleValue("total")?.toLong() ?: 0L
-        return "v2:$maxEdit:$total"
+        return "v3:$maxEdit:$total"
     }
 
     suspend fun fetchTmWagonsFingerprint(): String {
@@ -82,6 +92,13 @@ class TransmilenioApi(
         return "v4:$total:$maxId:$sumArea"
     }
 
+    suspend fun fetchTmTrunkLinesFingerprint(): String {
+        val attrs = fetchStatisticsAttributes(TM_TRUNK_LINES_QUERY, "1=1", EDIT_COUNT_STATS)
+        val maxEdit = attrs.longValue("max_edit") ?: 0L
+        val total = attrs.doubleValue("total")?.toLong() ?: 0L
+        return "v1:$maxEdit:$total"
+    }
+
     suspend fun fetchSitpStopsFingerprint(): String {
         val attrs = fetchStatisticsAttributes(SITP_STOPS_QUERY, "1=1", SITP_STOPS_STATS)
         val total = attrs.doubleValue("total")?.toLong() ?: 0L
@@ -89,6 +106,13 @@ class TransmilenioApi(
         val sumLat = attrs.doubleValue("sum_lat") ?: 0.0
         val sumLon = attrs.doubleValue("sum_lon") ?: 0.0
         return "v1:$total:$maxId:$sumLat:$sumLon"
+    }
+
+    suspend fun fetchSitpZonesFingerprint(): String {
+        val attrs = fetchStatisticsAttributes(SITP_ZONES_QUERY, "1=1", EDIT_COUNT_STATS)
+        val maxEdit = attrs.longValue("max_edit") ?: 0L
+        val total = attrs.doubleValue("total")?.toLong() ?: 0L
+        return "v1:$maxEdit:$total"
     }
 
     suspend fun fetchTmStations(): List<TmStationEntity> {
@@ -114,6 +138,7 @@ class TransmilenioApi(
                 stationNumber = props.stringValue("numero_estacion"),
                 name = props.stringValue("nombre_estacion"),
                 trunkLine = props.stringValue("troncal_estacion"),
+                trunkId = props.stringValue("id_trazado_troncal"),
                 address = props.stringValue("ubicacion_estacion"),
                 stationType = props.intValue("tipo_estacion") ?: 0,
                 wagonCount = props.intValue("numero_vagones_estacion") ?: 1,
@@ -192,6 +217,54 @@ class TransmilenioApi(
                 zone = props.stringValue("zonas_nuevas"),
                 longitude = lon,
                 latitude = lat,
+            )
+        }
+    }
+
+    suspend fun fetchTmTrunkLines(): List<TmTrunkLineEntity> {
+        return fetchAllGeoJsonFeatures(
+            url = TM_TRUNK_LINES_QUERY,
+            where = "1=1",
+            outFields = TM_TRUNK_LINES_FIELDS,
+            pageSize = 200,
+        ).mapNotNull { feature ->
+            val props = feature["properties"] as? JsonObject ?: return@mapNotNull null
+            val geometry = feature["geometry"] as? JsonObject ?: return@mapNotNull null
+            val objectId = props.intValue("objectid") ?: return@mapNotNull null
+
+            TmTrunkLineEntity(
+                objectId = objectId,
+                trunkId = props.stringValue("id_trazado_troncal"),
+                name = props.stringValue("nombre_trazado_troncal"),
+                letter = props.stringValue("letra_trazado_troncal").uppercase(),
+                trunkName = props.stringValue("troncal"),
+                lineType = props.stringValue("tipo_trazado"),
+                geometryJson = geometry.toString(),
+            )
+        }
+    }
+
+    suspend fun fetchSitpZones(): List<SitpZoneEntity> {
+        return fetchAllGeoJsonFeatures(
+            url = SITP_ZONES_QUERY,
+            where = "1=1",
+            outFields = SITP_ZONES_FIELDS,
+            pageSize = 100,
+        ).mapNotNull { feature ->
+            val props = feature["properties"] as? JsonObject ?: return@mapNotNull null
+            val geometry = feature["geometry"] as? JsonObject ?: return@mapNotNull null
+            val (lon, lat) = feature.polygonCentroid() ?: return@mapNotNull null
+            val objectId = props.intValue("objectid") ?: return@mapNotNull null
+
+            SitpZoneEntity(
+                objectId = objectId,
+                letter = props.stringValue("letra").uppercase(),
+                name = props.stringValue("nombre"),
+                zoneTitle = props.stringValue("zona"),
+                colorHex = props.stringValue("color_hexadecimal"),
+                centerLon = lon,
+                centerLat = lat,
+                geometryJson = geometry.toString(),
             )
         }
     }
@@ -289,7 +362,10 @@ private fun JsonObject.polygonCentroid(): Pair<Double, Double>? {
 
     val outerRing: JsonArray = when (type) {
         "Polygon"      -> coords.firstOrNull() as? JsonArray ?: return null
-        "MultiPolygon" -> (coords.firstOrNull() as? JsonArray)?.firstOrNull() as? JsonArray ?: return null
+        "MultiPolygon" -> coords
+            .mapNotNull { (it as? JsonArray)?.firstOrNull() as? JsonArray }
+            .maxByOrNull { it.size }
+            ?: return null
         else           -> return null
     }
     if (outerRing.isEmpty()) return null

@@ -11,8 +11,10 @@ import kotlinx.coroutines.sync.Mutex
 
 import co.touchlab.kermit.Logger
 
+import com.feraxhp.tlr.transit.data.entities.TmTrunkLineEntity
 import com.feraxhp.tlr.transit.data.entities.TmStationEntity
 import com.feraxhp.tlr.transit.data.entities.SitpStopEntity
+import com.feraxhp.tlr.transit.data.entities.SitpZoneEntity
 import com.feraxhp.tlr.transit.data.entities.TmWagonEntity
 import com.feraxhp.tlr.transit.data.TransitSyncMetadata
 import com.feraxhp.tlr.transit.data.TransitDatabase
@@ -46,9 +48,11 @@ class TransitRepository(
     private val _syncState = MutableStateFlow<TransitSyncState>(TransitSyncState.Idle)
     val syncState: StateFlow<TransitSyncState> = _syncState.asStateFlow()
 
-    val tmStations: Flow<List<TmStationEntity>> = dao.observeTmStations()
-    val tmWagons: Flow<List<TmWagonEntity>> = dao.observeTmWagons()
-    val sitpStops: Flow<List<SitpStopEntity>> = dao.observeSitpStops()
+    val tmStations: Flow<List<TmStationEntity>>     = dao.observeTmStations()
+    val tmWagons: Flow<List<TmWagonEntity>>         = dao.observeTmWagons()
+    val tmTrunkLines: Flow<List<TmTrunkLineEntity>> = dao.observeTmTrunkLines()
+    val sitpStops: Flow<List<SitpStopEntity>>       = dao.observeSitpStops()
+    val sitpZones: Flow<List<SitpZoneEntity>>       = dao.observeSitpZones()
 
     /**
      * Checks remote fingerprints for all transit datasets and downloads only those whose
@@ -59,13 +63,17 @@ class TransitRepository(
 
         try {
             coroutineScope {
-                val stationsFpJob = async { api.fetchTmStationsFingerprint() }
-                val wagonsFpJob   = async { api.fetchTmWagonsFingerprint() }
-                val sitpFpJob     = async { api.fetchSitpStopsFingerprint() }
+                val stationsFpJob   = async { api.fetchTmStationsFingerprint() }
+                val wagonsFpJob     = async { api.fetchTmWagonsFingerprint() }
+                val trunkLinesFpJob = async { api.fetchTmTrunkLinesFingerprint() }
+                val sitpFpJob       = async { api.fetchSitpStopsFingerprint() }
+                val sitpZonesFpJob  = async { api.fetchSitpZonesFingerprint() }
 
-                val remoteStationsFp = stationsFpJob.await()
-                val remoteWagonsFp   = wagonsFpJob.await()
-                val remoteSitpFp     = sitpFpJob.await()
+                val remoteStationsFp   = stationsFpJob.await()
+                val remoteWagonsFp     = wagonsFpJob.await()
+                val remoteTrunkLinesFp = trunkLinesFpJob.await()
+                val remoteSitpFp       = sitpFpJob.await()
+                val remoteSitpZonesFp  = sitpZonesFpJob.await()
 
                 val needsStations = force ||
                     remoteStationsFp != metadata.tmStationsFingerprint ||
@@ -73,11 +81,17 @@ class TransitRepository(
                 val needsWagons = force ||
                     remoteWagonsFp != metadata.tmWagonsFingerprint ||
                     dao.countTmWagons() == 0
+                val needsTrunkLines = force ||
+                    remoteTrunkLinesFp != metadata.tmTrunkLinesFingerprint ||
+                    dao.countTmTrunkLines() == 0
                 val needsSitp = force ||
                     remoteSitpFp != metadata.sitpStopsFingerprint ||
                     dao.countSitpStops() == 0
+                val needsSitpZones = force ||
+                    remoteSitpZonesFp != metadata.sitpZonesFingerprint ||
+                    dao.countSitpZones() == 0
 
-                if (!needsStations && !needsWagons && !needsSitp) {
+                if (!needsStations && !needsWagons && !needsTrunkLines && !needsSitp && !needsSitpZones) {
                     Logger.d(tag = TAG) { "All transit datasets are up to date; skipping downloads." }
                     _syncState.value = TransitSyncState.UpToDate
                     return@coroutineScope
@@ -85,9 +99,11 @@ class TransitRepository(
 
                 _syncState.value = TransitSyncState.Downloading
 
-                val stationsJob = if (needsStations) async { api.fetchTmStations() } else null
-                val wagonsJob   = if (needsWagons) async { api.fetchTmWagons() } else null
-                val sitpJob     = if (needsSitp) async { api.fetchSitpStops() } else null
+                val stationsJob   = if (needsStations) async { api.fetchTmStations() } else null
+                val wagonsJob     = if (needsWagons) async { api.fetchTmWagons() } else null
+                val trunkLinesJob = if (needsTrunkLines) async { api.fetchTmTrunkLines() } else null
+                val sitpJob       = if (needsSitp) async { api.fetchSitpStops() } else null
+                val sitpZonesJob  = if (needsSitpZones) async { api.fetchSitpZones() } else null
 
                 stationsJob?.await()?.let { stations ->
                     dao.replaceTmStations(stations)
@@ -101,10 +117,22 @@ class TransitRepository(
                     Logger.i(tag = TAG) { "Synced ${wagons.size} TransMilenio vagones/platforms." }
                 }
 
+                trunkLinesJob?.await()?.let { lines ->
+                    dao.replaceTmTrunkLines(lines)
+                    metadata.tmTrunkLinesFingerprint = remoteTrunkLinesFp
+                    Logger.i(tag = TAG) { "Synced ${lines.size} TransMilenio trunk corridors." }
+                }
+
                 sitpJob?.await()?.let { stops ->
                     dao.replaceSitpStops(stops)
                     metadata.sitpStopsFingerprint = remoteSitpFp
                     Logger.i(tag = TAG) { "Synced ${stops.size} SITP zonal stops." }
+                }
+
+                sitpZonesJob?.await()?.let { zones ->
+                    dao.replaceSitpZones(zones)
+                    metadata.sitpZonesFingerprint = remoteSitpZonesFp
+                    Logger.i(tag = TAG) { "Synced ${zones.size} SITP zone polygons." }
                 }
 
                 _syncState.value = TransitSyncState.UpToDate

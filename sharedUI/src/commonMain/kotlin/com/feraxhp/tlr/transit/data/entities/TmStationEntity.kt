@@ -10,6 +10,7 @@ data class TmStationEntity(
     val stationNumber: String,
     val name: String,
     val trunkLine: String,
+    val trunkId: String,
     val address: String,
     val stationType: Int,
     val wagonCount: Int,

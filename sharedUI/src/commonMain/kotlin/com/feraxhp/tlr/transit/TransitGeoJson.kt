@@ -4,8 +4,10 @@ import kotlin.math.hypot
 
 import androidx.compose.runtime.Immutable
 
+import com.feraxhp.tlr.transit.data.entities.TmTrunkLineEntity
 import com.feraxhp.tlr.transit.data.entities.TmStationEntity
 import com.feraxhp.tlr.transit.data.entities.SitpStopEntity
+import com.feraxhp.tlr.transit.data.entities.SitpZoneEntity
 import com.feraxhp.tlr.transit.data.entities.TmWagonEntity
 
 
@@ -15,60 +17,72 @@ private const val MAX_STATION_MATCH_DEG = 0.0045 // ~500m in Bogotá latitude/lo
 
 @Immutable
 data class TransitGeoJsonBundle(
-    val tmOverviewJson: String    = EMPTY_COLLECTION,
-    val tmGeometryJson: String    = EMPTY_COLLECTION,
-    val tmWagonLabelsJson: String = EMPTY_COLLECTION,
-    val tmAmenitiesJson: String   = EMPTY_COLLECTION,
-    val sitpStopsJson: String     = EMPTY_COLLECTION,
+    val tmOverviewJson: String     = EMPTY_COLLECTION,
+    val tmGeometryJson: String     = EMPTY_COLLECTION,
+    val tmWagonLabelsJson: String  = EMPTY_COLLECTION,
+    val tmZoneBadgesJson: String   = EMPTY_COLLECTION,
+    val tmAmenitiesJson: String    = EMPTY_COLLECTION,
+    val tmTrunkLinesJson: String   = EMPTY_COLLECTION,
+    val sitpStopsJson: String      = EMPTY_COLLECTION,
+    val sitpZonesJson: String      = EMPTY_COLLECTION,
+    val sitpZoneLabelsJson: String = EMPTY_COLLECTION,
 )
 
 /**
  * Serializes cached Room transit entities into compact GeoJSON feature collections
  * ready to feed directly into MapLibre `GeoJsonData.JsonString`.
  *
- * Every TransMilenio station dot, architectural polygon, wagon letter, and amenity badge
- * shares a unified `stationKey` property so future tap interactions can highlight an entire
- * station at once.
+ * Every TransMilenio station dot, architectural polygon, wagon letter, zone badge, and
+ * amenity badge shares a unified `stationKey` property so future tap interactions can
+ * highlight an entire station at once.
  */
 object TransitGeoJson {
     fun buildBundle(
         stations: List<TmStationEntity>,
         wagons: List<TmWagonEntity>,
+        trunkLines: List<TmTrunkLineEntity>,
         sitpStops: List<SitpStopEntity>,
+        sitpZones: List<SitpZoneEntity>,
     ): TransitGeoJsonBundle {
         val activeStations       = stations.filter { it.wagonCount > 0 }
+        val letterByTrunkId      = trunkLines.associate { it.trunkId to it.letter }
         val stationKeyBySchemaId = linkSchemaIdsToStations(activeStations, wagons)
-        val activeSections       = wagons.filter { it.geometryJson.isNotBlank() && it.stationId in stationKeyBySchemaId }
+        val activeSections       = wagons.filter { (it.geometryJson.isNotBlank()) && (it.stationId in stationKeyBySchemaId) }
         val footprintStationKeys = activeSections
             .mapNotNull { stationKeyBySchemaId[it.stationId]?.stationKey }
             .toHashSet()
 
         return TransitGeoJsonBundle(
-            tmOverviewJson    = buildTmOverviewGeoJson(activeStations, footprintStationKeys),
-            tmGeometryJson    = buildTmFootprintGeoJson(activeSections, stationKeyBySchemaId),
-            tmWagonLabelsJson = buildTmWagonLabelsGeoJson(activeSections, stationKeyBySchemaId),
-            tmAmenitiesJson   = buildTmAmenitiesGeoJson(activeStations),
-            sitpStopsJson     = buildSitpStopsGeoJson(sitpStops),
+            tmOverviewJson     = buildTmOverviewGeoJson(activeStations, footprintStationKeys, letterByTrunkId),
+            tmGeometryJson     = buildTmFootprintGeoJson(activeSections, stationKeyBySchemaId),
+            tmWagonLabelsJson  = buildTmWagonLabelsGeoJson(activeSections, stationKeyBySchemaId),
+            tmZoneBadgesJson   = buildTmZoneBadgesGeoJson(activeStations, letterByTrunkId),
+            tmAmenitiesJson    = buildTmAmenitiesGeoJson(activeStations),
+            tmTrunkLinesJson   = buildTmTrunkLinesGeoJson(trunkLines),
+            sitpStopsJson      = buildSitpStopsGeoJson(sitpStops),
+            sitpZonesJson      = buildSitpZonesGeoJson(sitpZones),
+            sitpZoneLabelsJson = buildSitpZoneLabelsGeoJson(sitpZones),
         )
     }
 
     /**
-     * Emits one overview dot per active TransMilenio station.
-     *
-     * Marks `hasFootprint` so stations with real polygon geometry fade out smoothly when
-     * footprints appear, while stations without GIS polygons stay visible as fallback dots.
+     * Emits one overview dot per active TransMilenio station tagged with its official `zoneLetter`
+     * and `hasFootprint` so stations with real polygons dissolve into 3D footprints while stations
+     * lacking GIS geometry remain visible as fallback dots.
      */
     private fun buildTmOverviewGeoJson(
         stations: List<TmStationEntity>,
         footprintStationKeys: Set<String>,
+        letterByTrunkId: Map<String, String>,
     ): String {
         if (stations.isEmpty()) return EMPTY_COLLECTION
 
-        return buildString(capacity = stations.size * 160) {
+        return buildString(capacity = stations.size * 180) {
             append("""{"type":"FeatureCollection","features":[""")
             stations.forEachIndexed { index, station ->
                 if (index > 0) append(',')
-                val key = station.canonicalKey()
+                val key        = station.canonicalKey()
+                val zoneLetter = resolveStationZoneLetter(station, letterByTrunkId)
                 appendPointFeature(
                     lon = station.longitude,
                     lat = station.latitude,
@@ -77,6 +91,7 @@ object TransitGeoJson {
                     appendJsonField("stationNumber", station.stationNumber)
                     appendJsonField("name", station.name)
                     appendJsonField("trunk", station.trunkLine)
+                    appendJsonField("zoneLetter", zoneLetter)
                     appendJsonField("isPortal", station.isPortal())
                     appendJsonField("hasFootprint", key in footprintStationKeys)
                 }
@@ -100,9 +115,9 @@ object TransitGeoJson {
             append("""{"type":"FeatureCollection","features":[""")
             sections.forEachIndexed { index, section ->
                 if (index > 0) append(',')
-                val linked     = stationKeyBySchemaId.getValue(section.stationId)
-                val category   = footprintCategoryFor(section.sectionCategory)
-                val height     = extrusionHeightFor(section.sectionCategory)
+                val linked   = stationKeyBySchemaId.getValue(section.stationId)
+                val category = footprintCategoryFor(section.sectionCategory)
+                val height   = extrusionHeightFor(section.sectionCategory)
 
                 append("""{"type":"Feature","geometry":""")
                 append(section.geometryJson)
@@ -152,6 +167,32 @@ object TransitGeoJson {
     }
 
     /**
+     * Emits one compact trunk-zone badge anchor per active station (`A`..`M`) for close zoom levels.
+     */
+    private fun buildTmZoneBadgesGeoJson(
+        stations: List<TmStationEntity>,
+        letterByTrunkId: Map<String, String>,
+    ): String {
+        if (stations.isEmpty()) return EMPTY_COLLECTION
+
+        return buildString(capacity = stations.size * 120) {
+            append("""{"type":"FeatureCollection","features":[""")
+            var count = 0
+            stations.forEach { station ->
+                val zoneLetter = resolveStationZoneLetter(station, letterByTrunkId)
+                if (zoneLetter.isBlank()) return@forEach
+
+                if (count++ > 0) append(',')
+                appendPointFeature(lon = station.longitude, lat = station.latitude) {
+                    appendJsonField("stationKey", station.canonicalKey(), first = true)
+                    appendJsonField("zoneLetter", zoneLetter)
+                }
+            }
+            append("]}")
+        }
+    }
+
+    /**
      * Emits Bike Parking (`bike`) and Wi-Fi (`wifi`) badge anchor points for active stations.
      *
      * Tags `slot` (`"center"`, `"left"`, `"right"`) so stations offering both amenities display
@@ -192,6 +233,30 @@ object TransitGeoJson {
         }
     }
 
+    /**
+     * Emits the official TransMilenio trunk corridor polylines tagged with `zoneLetter` (`A`..`M`).
+     */
+    private fun buildTmTrunkLinesGeoJson(trunkLines: List<TmTrunkLineEntity>): String {
+        val validLines = trunkLines.filter { it.geometryJson.isNotBlank() && it.letter.isNotBlank() }
+        if (validLines.isEmpty()) return EMPTY_COLLECTION
+
+        return buildString(capacity = validLines.size * 1024) {
+            append("""{"type":"FeatureCollection","features":[""")
+            validLines.forEachIndexed { index, line ->
+                if (index > 0) append(',')
+                append("""{"type":"Feature","geometry":""")
+                append(line.geometryJson)
+                append(""","properties":{""")
+                appendJsonField("trunkId", line.trunkId, first = true)
+                appendJsonField("name", line.name)
+                appendJsonField("zoneLetter", line.letter)
+                appendJsonField("lineType", line.lineType)
+                append("}}")
+            }
+            append("]}")
+        }
+    }
+
     private fun buildSitpStopsGeoJson(stops: List<SitpStopEntity>): String {
         if (stops.isEmpty()) return EMPTY_COLLECTION
 
@@ -206,6 +271,51 @@ object TransitGeoJson {
                     appendJsonField("id", stop.objectId, first = true)
                     appendJsonField("cenefa", stop.cenefa)
                     appendJsonField("name", stop.name)
+                }
+            }
+            append("]}")
+        }
+    }
+
+    /**
+     * Emits the 9 official SITP zone polygons tagged with `zoneLetter`, `name`, and `zoneTitle`.
+     */
+    private fun buildSitpZonesGeoJson(zones: List<SitpZoneEntity>): String {
+        val validZones = zones.filter { it.geometryJson.isNotBlank() && it.letter.isNotBlank() }
+        if (validZones.isEmpty()) return EMPTY_COLLECTION
+
+        return buildString(capacity = validZones.size * 2048) {
+            append("""{"type":"FeatureCollection","features":[""")
+            validZones.forEachIndexed { index, zone ->
+                if (index > 0) append(',')
+                append("""{"type":"Feature","geometry":""")
+                append(zone.geometryJson)
+                append(""","properties":{""")
+                appendJsonField("zoneLetter", zone.letter, first = true)
+                appendJsonField("name", zone.name)
+                appendJsonField("zoneTitle", zone.zoneTitle)
+                appendJsonField("colorHex", zone.colorHex)
+                append("}}")
+            }
+            append("]}")
+        }
+    }
+
+    /**
+     * Emits centered label points for each of the 9 official SITP zones (`B · Usaquén`, etc.).
+     */
+    private fun buildSitpZoneLabelsGeoJson(zones: List<SitpZoneEntity>): String {
+        val validZones = zones.filter { it.letter.isNotBlank() }
+        if (validZones.isEmpty()) return EMPTY_COLLECTION
+
+        return buildString(capacity = validZones.size * 140) {
+            append("""{"type":"FeatureCollection","features":[""")
+            validZones.forEachIndexed { index, zone ->
+                if (index > 0) append(',')
+                val displayName = zone.zoneTitle.ifBlank { zone.name }
+                appendPointFeature(lon = zone.centerLon, lat = zone.centerLat) {
+                    appendJsonField("zoneLetter", zone.letter, first = true)
+                    appendJsonField("label", "${zone.letter} · $displayName")
                 }
             }
             append("]}")
@@ -271,6 +381,29 @@ private data class LinkedStation(
     val stationName: String,
     val isPortal: Boolean,
 )
+
+private fun resolveStationZoneLetter(
+    station: TmStationEntity,
+    letterByTrunkId: Map<String, String>,
+): String {
+    letterByTrunkId[station.trunkId]?.takeIf { it.isNotBlank() }?.let { return it }
+
+    return when (station.trunkLine.lowercase()) {
+        "autonorte"              -> "B"
+        "suba"                   -> "C"
+        "calle 80"               -> "D"
+        "calle 6"                -> "E"
+        "americas", "tz022"      -> "F"
+        "soacha"                 -> "G"
+        "tunal"                  -> "H"
+        "eje ambiental"          -> "J"
+        "calle 26"               -> "K"
+        "cr 7-10"                -> if (station.stationNumber == "10009") "M" else "L"
+        "caracas"                -> if (station.latitude >= 4.596) "A" else "H"
+        "nqs"                    -> if (station.latitude >= 4.598) "E" else "G"
+        else                     -> ""
+    }
+}
 
 private fun footprintCategoryFor(sectionCategory: String): String = when (sectionCategory) {
     "wagon", "platform", "building", "entrance", "walkway", "tunnel" -> sectionCategory

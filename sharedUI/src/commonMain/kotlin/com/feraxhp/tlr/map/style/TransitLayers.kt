@@ -17,6 +17,8 @@ import org.maplibre.compose.expressions.value.TranslateAnchor
 import org.maplibre.compose.expressions.value.BooleanValue
 import org.maplibre.compose.expressions.value.FloatValue
 import org.maplibre.compose.expressions.value.ImageValue
+import org.maplibre.compose.expressions.value.LineJoin
+import org.maplibre.compose.expressions.value.LineCap
 import org.maplibre.compose.expressions.value.DpValue
 import org.maplibre.compose.expressions.ast.Expression
 import org.maplibre.compose.expressions.dsl.interpolate
@@ -48,27 +50,33 @@ import org.maplibre.compose.layers.LineLayer
 import com.feraxhp.tlr.transit.TransitGeoJsonBundle
 
 
-private const val LAYER_SITP_STOPS               = "tlr_sitp_stops"
-private const val LAYER_TM_TUNNEL_FILL           = "tlr_tm_tunnel_fill"
-private const val LAYER_TM_TUNNEL_OUTLINE        = "tlr_tm_tunnel_outline"
-private const val LAYER_TM_FOOTPRINT_OUTLINE     = "tlr_tm_footprint_outlines"
-private const val LAYER_TM_WALKWAY_3D            = "tlr_tm_walkways_3d"
-private const val LAYER_TM_STRUCTURE_3D          = "tlr_tm_structures_3d"
-private const val LAYER_TM_ENTRANCE_3D           = "tlr_tm_entrances_3d"
-private const val LAYER_TM_SELECTED_OUTLINE      = "tlr_tm_selected_outline"
-private const val LAYER_TM_SELECTED_EXTRUSION    = "tlr_tm_selected_extrusion"
-private const val LAYER_TM_STATIONS_OVERVIEW     = "tlr_tm_stations_overview"
-private const val LAYER_TM_STATIONS_FALLBACK     = "tlr_tm_stations_fallback"
-private const val LAYER_TM_WAGON_LABELS          = "tlr_tm_wagon_labels"
-private const val LAYER_TM_AMENITY_BADGE_CENTER  = "tlr_tm_amenity_badge_center"
-private const val LAYER_TM_AMENITY_BADGE_LEFT    = "tlr_tm_amenity_badge_left"
-private const val LAYER_TM_AMENITY_BADGE_RIGHT   = "tlr_tm_amenity_badge_right"
-private const val LAYER_TM_AMENITY_BIKE_CENTER   = "tlr_tm_amenity_bike_center"
-private const val LAYER_TM_AMENITY_BIKE_LEFT     = "tlr_tm_amenity_bike_left"
-private const val LAYER_TM_AMENITY_WIFI_CENTER   = "tlr_tm_amenity_wifi_center"
-private const val LAYER_TM_AMENITY_WIFI_RIGHT    = "tlr_tm_amenity_wifi_right"
+private const val LAYER_SITP_ZONES_FILL         = "tlr_sitp_zones_fill"
+private const val LAYER_SITP_ZONES_OUTLINE      = "tlr_sitp_zones_outline"
+private const val LAYER_SITP_ZONES_LABELS       = "tlr_sitp_zones_labels"
+private const val LAYER_TM_TRUNK_LINES          = "tlr_tm_trunk_lines"
+private const val LAYER_SITP_STOPS              = "tlr_sitp_stops"
+private const val LAYER_TM_TUNNEL_FILL          = "tlr_tm_tunnel_fill"
+private const val LAYER_TM_TUNNEL_OUTLINE       = "tlr_tm_tunnel_outline"
+private const val LAYER_TM_FOOTPRINT_OUTLINE    = "tlr_tm_footprint_outlines"
+private const val LAYER_TM_WALKWAY_3D           = "tlr_tm_walkways_3d"
+private const val LAYER_TM_STRUCTURE_3D         = "tlr_tm_structures_3d"
+private const val LAYER_TM_ENTRANCE_3D          = "tlr_tm_entrances_3d"
+private const val LAYER_TM_SELECTED_OUTLINE     = "tlr_tm_selected_outline"
+private const val LAYER_TM_SELECTED_EXTRUSION   = "tlr_tm_selected_extrusion"
+private const val LAYER_TM_STATIONS_OVERVIEW    = "tlr_tm_stations_overview"
+private const val LAYER_TM_STATIONS_FALLBACK    = "tlr_tm_stations_fallback"
+private const val LAYER_TM_WAGON_LABELS         = "tlr_tm_wagon_labels"
+private const val LAYER_TM_ZONE_BADGE_CIRCLES   = "tlr_tm_zone_badge_circles"
+private const val LAYER_TM_ZONE_BADGE_LABELS    = "tlr_tm_zone_badge_labels"
+private const val LAYER_TM_AMENITY_BADGE_CENTER = "tlr_tm_amenity_badge_center"
+private const val LAYER_TM_AMENITY_BADGE_LEFT   = "tlr_tm_amenity_badge_left"
+private const val LAYER_TM_AMENITY_BADGE_RIGHT  = "tlr_tm_amenity_badge_right"
+private const val LAYER_TM_AMENITY_BIKE_CENTER  = "tlr_tm_amenity_bike_center"
+private const val LAYER_TM_AMENITY_BIKE_LEFT    = "tlr_tm_amenity_bike_left"
+private const val LAYER_TM_AMENITY_WIFI_CENTER  = "tlr_tm_amenity_wifi_center"
+private const val LAYER_TM_AMENITY_WIFI_RIGHT   = "tlr_tm_amenity_wifi_right"
 
-private const val WAGON_LABEL_FONT = "Noto Sans Bold"
+private const val TRANSIT_LABEL_FONT_BOLD = "Noto Sans Bold"
 
 /**
  * Harmonized theme colors for every transit overlay element rendered on the map.
@@ -86,20 +94,24 @@ data class TransitColors(
     val selectedHighlight: Color,
     val sitp: Color,
     val dotHalo: Color,
+    val zoneLabelText: Color,
     val amenityBadge: Color,
     val amenityBadgeStroke: Color,
     val amenityIcon: Color,
 )
 
 /**
- * Renders SITP zonal stops and TransMilenio stations on top of the base map:
- * - SITP zonal bus stops (smooth fade-in circles).
- * - TransMilenio flat 2D transfer tunnels (`Conexion`, zero height, dashed border) beneath elevated
- *   3D structures (`Transicion` walkways, `Vagon` modules, `Plataforma` feeder bays, `Edificio`
- *   portal buildings, and `Entrada` + `Conexa` turnstile entrances in `tertiary`).
- * - TransMilenio overview dots that fade in smoothly at mid zoom and dissolve away as footprints
- *   appear (while keeping fallback dots for stations without GIS footprints).
- * - Centered wagon letter labels (`A`, `B`, `C`...) and Bike Parking / Wi-Fi amenity badges.
+ * Renders Bogotá's TransMilenio and SITP transit layers on top of the base map:
+ * - Toggleable official SITP zone polygons (`A`..`L`) in official colors at low alpha (`0.30f`).
+ * - Official TransMilenio trunk corridors (`A`..`M`) in official zone colors at low alpha (`0.30f`).
+ * - SITP zonal bus stops (harmonized blue circles).
+ * - TransMilenio flat 2D transfer tunnels (`Conexion`) beneath elevated 3D structures
+ *   (`Transicion` walkways, `Vagon` modules, `Plataforma` feeder bays, `Edificio` portal
+ *   buildings, and `Entrada` + `Conexa` turnstile entrances in `tertiary`).
+ * - Trunk-colored TransMilenio overview dots that fade in at mid zoom and dissolve into 3D
+ *   footprints (while keeping fallback dots for stations without GIS footprints).
+ * - Centered wagon letter labels (`A`, `B`, `C`...), compact trunk-zone letter badges, and
+ *   Bike Parking / Wi-Fi amenity badges.
  */
 @Composable
 @MaplibreComposable
@@ -107,13 +119,32 @@ fun TransitLayers(
     bundle: TransitGeoJsonBundle,
     colors: TransitColors,
     isDark: Boolean,
+    showSitpZones: Boolean = false,
     selectedStationKey: String? = null,
 ) {
-    val sitpSource          = rememberGeoJsonSource(data = GeoJsonData.JsonString(bundle.sitpStopsJson))
-    val tmOverviewSource    = rememberGeoJsonSource(data = GeoJsonData.JsonString(bundle.tmOverviewJson))
-    val tmGeometrySource    = rememberGeoJsonSource(data = GeoJsonData.JsonString(bundle.tmGeometryJson))
-    val tmWagonLabelsSource = rememberGeoJsonSource(data = GeoJsonData.JsonString(bundle.tmWagonLabelsJson))
-    val tmAmenitiesSource   = rememberGeoJsonSource(data = GeoJsonData.JsonString(bundle.tmAmenitiesJson))
+    val sitpZonesSource      = rememberGeoJsonSource(data = GeoJsonData.JsonString(bundle.sitpZonesJson))
+    val sitpZoneLabelsSource = rememberGeoJsonSource(data = GeoJsonData.JsonString(bundle.sitpZoneLabelsJson))
+    val tmTrunkLinesSource   = rememberGeoJsonSource(data = GeoJsonData.JsonString(bundle.tmTrunkLinesJson))
+    val sitpSource           = rememberGeoJsonSource(data = GeoJsonData.JsonString(bundle.sitpStopsJson))
+    val tmOverviewSource     = rememberGeoJsonSource(data = GeoJsonData.JsonString(bundle.tmOverviewJson))
+    val tmGeometrySource     = rememberGeoJsonSource(data = GeoJsonData.JsonString(bundle.tmGeometryJson))
+    val tmWagonLabelsSource  = rememberGeoJsonSource(data = GeoJsonData.JsonString(bundle.tmWagonLabelsJson))
+    val tmZoneBadgesSource   = rememberGeoJsonSource(data = GeoJsonData.JsonString(bundle.tmZoneBadgesJson))
+    val tmAmenitiesSource    = rememberGeoJsonSource(data = GeoJsonData.JsonString(bundle.tmAmenitiesJson))
+
+    SitpZonesOverlayLayers(
+        zonesSource = sitpZonesSource,
+        labelsSource = sitpZoneLabelsSource,
+        visible = showSitpZones,
+        fallbackColor = colors.sitp,
+        labelTextColor = colors.zoneLabelText,
+        labelHaloColor = colors.dotHalo,
+    )
+
+    TransMilenioTrunkLinesLayer(
+        source = tmTrunkLinesSource,
+        fallbackColor = colors.wagon,
+    )
 
     SitpStopsLayer(
         source = sitpSource,
@@ -130,7 +161,7 @@ fun TransitLayers(
 
     TransMilenioOverviewDotLayers(
         source = tmOverviewSource,
-        tmColor = colors.wagon,
+        fallbackColor = colors.wagon,
         strokeColor = colors.dotHalo,
     )
 
@@ -140,11 +171,129 @@ fun TransitLayers(
         labelColor = colors.wagonLabel,
     )
 
+    TransMilenioZoneBadgeLayers(
+        source = tmZoneBadgesSource,
+        fallbackColor = colors.wagon,
+        strokeColor = colors.dotHalo,
+    )
+
     TransMilenioAmenityLayers(
         source = tmAmenitiesSource,
         badgeColor = colors.amenityBadge,
         badgeStrokeColor = colors.amenityBadgeStroke,
         iconColor = colors.amenityIcon,
+    )
+}
+
+@Composable
+@MaplibreComposable
+private fun SitpZonesOverlayLayers(
+    zonesSource: GeoJsonSource,
+    labelsSource: GeoJsonSource,
+    visible: Boolean,
+    fallbackColor: Color,
+    labelTextColor: Color,
+    labelHaloColor: Color,
+) {
+    val zonesConfig = TransitOverlayConfig.Sitp.Zones
+    val zoneColor   = TransitZoneColors.colorExpression(
+        zoneLetter = feature["zoneLetter"].asString(const("")),
+        fallback = fallbackColor,
+    )
+
+    FillLayer(
+        id = LAYER_SITP_ZONES_FILL,
+        source = zonesSource,
+        visible = visible,
+        color = zoneColor,
+        opacity = interpolate(
+            type = linear(),
+            input = zoom(),
+            zonesConfig.fadeOutStartZoom to const(zonesConfig.fillOpacity),
+            zonesConfig.fadeOutEndZoom to const(zonesConfig.fillMinOpacity),
+        ),
+    )
+
+    LineLayer(
+        id = LAYER_SITP_ZONES_OUTLINE,
+        source = zonesSource,
+        visible = visible,
+        color = zoneColor,
+        opacity = interpolate(
+            type = linear(),
+            input = zoom(),
+            zonesConfig.fadeOutStartZoom to const(zonesConfig.outlineOpacity),
+            zonesConfig.fadeOutEndZoom to const(zonesConfig.outlineMinOpacity),
+        ),
+        width = interpolate(
+            type = linear(),
+            input = zoom(),
+            10f to const(zonesConfig.outlineWidthMin),
+            15f to const(zonesConfig.outlineWidthMax),
+        ),
+    )
+
+    SymbolLayer(
+        id = LAYER_SITP_ZONES_LABELS,
+        source = labelsSource,
+        visible = visible,
+        minZoom = zonesConfig.labelMinZoom,
+        maxZoom = zonesConfig.labelFadeOutEndZoom,
+        textField = feature["label"].asString(const("")).cast(),
+        textFont = const(listOf(TRANSIT_LABEL_FONT_BOLD)),
+        textColor = const(labelTextColor),
+        textHaloColor = const(labelHaloColor),
+        textHaloWidth = const(zonesConfig.labelHaloWidth),
+        textHaloBlur = const(zonesConfig.labelHaloBlur),
+        textSize = interpolate(
+            type = linear(),
+            input = zoom(),
+            zonesConfig.labelMinZoom to const(zonesConfig.labelTextSizeMin),
+            13f to const(zonesConfig.labelTextSizeMax),
+        ),
+        textOpacity = interpolate(
+            type = linear(),
+            input = zoom(),
+            zonesConfig.labelMinZoom to const(zonesConfig.labelMaxOpacity),
+            zonesConfig.labelFadeOutStartZoom to const(zonesConfig.labelMaxOpacity),
+            zonesConfig.labelFadeOutEndZoom to const(0f),
+        ),
+    )
+}
+
+@Composable
+@MaplibreComposable
+private fun TransMilenioTrunkLinesLayer(
+    source: GeoJsonSource,
+    fallbackColor: Color,
+) {
+    val lineConfig = TransitOverlayConfig.TransMilenio.TrunkLines
+    val fadeEnd    = lineConfig.minZoom + lineConfig.fadeInOverZoomLevels
+    val trunkColor = TransitZoneColors.colorExpression(
+        zoneLetter = feature["zoneLetter"].asString(const("")),
+        fallback = fallbackColor,
+    )
+
+    LineLayer(
+        id = LAYER_TM_TRUNK_LINES,
+        source = source,
+        minZoom = lineConfig.minZoom,
+        color = trunkColor,
+        cap = const(LineCap.Round),
+        join = const(LineJoin.Round),
+        opacity = interpolate(
+            type = linear(),
+            input = zoom(),
+            lineConfig.minZoom to const(0f),
+            fadeEnd to const(lineConfig.opacity),
+        ),
+        width = interpolate(
+            type = linear(),
+            input = zoom(),
+            lineConfig.minZoom to const(lineConfig.widthAtCityZoom),
+            13.5f to const(lineConfig.widthAtNeighborhoodZoom),
+            17f to const(lineConfig.widthAtStreetZoom),
+        ),
     )
 }
 
@@ -361,7 +510,7 @@ private fun TransMilenioFootprintLayers(
 @MaplibreComposable
 private fun TransMilenioOverviewDotLayers(
     source: GeoJsonSource,
-    tmColor: Color,
+    fallbackColor: Color,
     strokeColor: Color,
 ) {
     val tmConfig        = TransitOverlayConfig.TransMilenio
@@ -371,6 +520,11 @@ private fun TransMilenioOverviewDotLayers(
     val dotFadeInEnd = (tmConfig.stationDotMinZoom + tmConfig.dotFadeInOverZoomLevels)
         .coerceAtMost(footprintConfig.appearAtZoom - 0.1f)
     val footprintFadeEnd = footprintConfig.appearAtZoom + footprintConfig.fadeInOverZoomLevels
+
+    val stationZoneColor = TransitZoneColors.colorExpression(
+        zoneLetter = feature["zoneLetter"].asString(const("")),
+        fallback = fallbackColor,
+    )
 
     val overviewOpacity = interpolate(
         type = linear(),
@@ -395,7 +549,7 @@ private fun TransMilenioOverviewDotLayers(
         minZoom = tmConfig.stationDotMinZoom,
         maxZoom = footprintFadeEnd,
         filter = feature["hasFootprint"].asBoolean(const(false)) eq const(true),
-        color = const(tmColor),
+        color = stationZoneColor,
         strokeColor = const(strokeColor),
         opacity = overviewOpacity,
         strokeOpacity = overviewOpacity,
@@ -420,7 +574,7 @@ private fun TransMilenioOverviewDotLayers(
         source = source,
         minZoom = tmConfig.stationDotMinZoom,
         filter = feature["hasFootprint"].asBoolean(const(false)) eq const(false),
-        color = const(tmColor),
+        color = stationZoneColor,
         strokeColor = const(strokeColor),
         opacity = fallbackOpacity,
         strokeOpacity = fallbackOpacity,
@@ -457,7 +611,7 @@ private fun TransMilenioWagonLabelLayer(
         source = source,
         minZoom = labelConfig.appearAtZoom,
         textField = feature["label"].asString(const("")).cast(),
-        textFont = const(listOf(WAGON_LABEL_FONT)),
+        textFont = const(listOf(TRANSIT_LABEL_FONT_BOLD)),
         textColor = const(labelColor),
         textHaloColor = const(tmColor),
         textHaloWidth = const(labelConfig.haloWidth),
@@ -474,6 +628,65 @@ private fun TransMilenioWagonLabelLayer(
             labelConfig.appearAtZoom to const(0f),
             fadeEnd to const(1f),
         ),
+        textAllowOverlap = const(true),
+        textIgnorePlacement = const(true),
+    )
+}
+
+@Composable
+@MaplibreComposable
+private fun TransMilenioZoneBadgeLayers(
+    source: GeoJsonSource,
+    fallbackColor: Color,
+    strokeColor: Color,
+) {
+    val badgeConfig = TransitOverlayConfig.TransMilenio.ZoneBadges
+    val fadeEnd     = badgeConfig.appearAtZoom + badgeConfig.fadeInOverZoomLevels
+    val badgeOffset = DpOffset(0.dp, badgeConfig.verticalOffset)
+    val zoneLetter  = feature["zoneLetter"].asString(const(""))
+
+    val badgeOpacity = interpolate(
+        type = linear(),
+        input = zoom(),
+        badgeConfig.appearAtZoom to const(0f),
+        fadeEnd to const(1f),
+    )
+
+    CircleLayer(
+        id = LAYER_TM_ZONE_BADGE_CIRCLES,
+        source = source,
+        minZoom = badgeConfig.appearAtZoom,
+        color = TransitZoneColors.colorExpression(zoneLetter, fallback = fallbackColor),
+        strokeColor = const(strokeColor),
+        strokeWidth = const(badgeConfig.strokeWidth),
+        radius = interpolate(
+            type = linear(),
+            input = zoom(),
+            badgeConfig.appearAtZoom to const(badgeConfig.badgeRadiusMin),
+            18f to const(badgeConfig.badgeRadiusMax),
+        ),
+        opacity = badgeOpacity,
+        strokeOpacity = badgeOpacity,
+        translate = const(badgeOffset),
+        translateAnchor = const(TranslateAnchor.Viewport),
+    )
+
+    SymbolLayer(
+        id = LAYER_TM_ZONE_BADGE_LABELS,
+        source = source,
+        minZoom = badgeConfig.appearAtZoom,
+        textField = zoneLetter.cast(),
+        textFont = const(listOf(TRANSIT_LABEL_FONT_BOLD)),
+        textColor = TransitZoneColors.onColorExpression(zoneLetter),
+        textSize = interpolate(
+            type = linear(),
+            input = zoom(),
+            badgeConfig.appearAtZoom to const(badgeConfig.textSizeMin),
+            18f to const(badgeConfig.textSizeMax),
+        ),
+        textOpacity = badgeOpacity,
+        textTranslate = const(badgeOffset),
+        textTranslateAnchor = const(TranslateAnchor.Viewport),
         textAllowOverlap = const(true),
         textIgnorePlacement = const(true),
     )

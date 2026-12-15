@@ -8,18 +8,17 @@ import androidx.compose.ui.unit.sp
 /**
  * Central visual configuration for TransMilenio and SITP map overlays.
  *
- * All zoom thresholds, dot sizes, outline widths, 3D footprint opacities, wagon label scales,
- * amenity badge offsets, and seed colors live here so visual density can be tuned in one place.
+ * All zoom thresholds, dot sizes, outline widths, 3D footprint opacities, trunk corridor
+ * strokes, zone badges, amenity badge offsets, and SITP zone overlay opacities live here
+ * so visual density can be tuned in one place.
  */
 object TransitOverlayConfig {
 
-
     /**
-     * TransMilenio trunk stations and architectural areas.
+     * TransMilenio trunk corridors, stations, architectural areas, and zone badges.
      *
-     * Shown as a single overview dot per station at mid zoom, fading in smoothly at
-     * [stationDotMinZoom] and dissolving into multi-colored 3D architectural footprints
-     * (and flat dashed tunnels) at [Footprint.appearAtZoom].
+     * Shown as official trunk-colored lines and overview dots at mid zoom, dissolving into
+     * multi-colored 3D architectural footprints (and flat dashed tunnels) at [Footprint.appearAtZoom].
      */
     object TransMilenio {
         /** Harmonized seed colors for each TransMilenio architectural area type. */
@@ -42,6 +41,22 @@ object TransitOverlayConfig {
         val stationRadiusAtZoom13         = 3.4.dp
         val stationRadiusBeforeFootprint  = 4.6.dp
         val fallbackStationRadiusAtStreet = 6.8.dp
+
+        /** Official TransMilenio trunk corridor polylines (`A`..`M`). */
+        object TrunkLines {
+            /** Lowest zoom level where trunk corridor lines begin fading in. */
+            const val minZoom = 9.5f
+
+            /** Zoom span over which trunk lines fade from transparent to [opacity]. */
+            const val fadeInOverZoomLevels = 0.8f
+
+            /** Soft official-color line opacity (`0f..1f`). */
+            const val opacity = 0.30f
+
+            val widthAtCityZoom         = 2.2.dp
+            val widthAtNeighborhoodZoom = 4.0.dp
+            val widthAtStreetZoom       = 6.4.dp
+        }
 
         /** Real architectural footprints of TransMilenio stations and Portales. */
         object Footprint {
@@ -93,6 +108,24 @@ object TransitOverlayConfig {
             val haloWidth   = 1.5.dp
         }
 
+        /** Compact official-color trunk-zone letter badge (`A`..`M`) attached to close-up stations. */
+        object ZoneBadges {
+            /** Zoom level where station trunk-zone badges begin fading in. */
+            const val appearAtZoom = 14.6f
+
+            /** Zoom span over which trunk-zone badges fade from transparent to full opacity. */
+            const val fadeInOverZoomLevels = 0.5f
+
+            val badgeRadiusMin = 6.4.dp
+            val badgeRadiusMax = 7.8.dp
+            val strokeWidth    = 1.1.dp
+            val textSizeMin    = 8.6.sp
+            val textSizeMax    = 10.sp
+
+            /** Offset cleanly below wagon letters so it never covers wagon labels or amenities. */
+            val verticalOffset = 21.dp
+        }
+
         /** Station amenity badges (Bike Parking and Wi-Fi). */
         object Amenities {
             /** Zoom level where station amenity badges begin fading in. */
@@ -102,21 +135,21 @@ object TransitOverlayConfig {
             const val fadeInOverZoomLevels = 0.5f
 
             /** Size of the monochrome Material vector icon rendered inside each badge. */
-            val iconSize = 13.dp
+            val iconSize = 12.dp
 
             /** Circular badge radius and border thickness. */
-            val badgeRadiusMin   = 8.5.dp
-            val badgeRadiusMax   = 10.5.dp
-            val badgeStrokeWidth = 1.dp
+            val badgeRadiusMin   = 7.2.dp
+            val badgeRadiusMax   = 8.6.dp
+            val badgeStrokeWidth = 1.1.dp
 
             /** Screen-space offsets keeping badges cleanly above wagon letters and non-overlapping. */
-            val verticalOffset = (-18).dp
-            val pairedOffsetX  = 11.dp
+            val verticalOffset = (-21).dp
+            val pairedOffsetX  = 9.5.dp
         }
     }
 
     /**
-     * SITP zonal bus stops (harmonized blue).
+     * SITP zonal bus stops (harmonized blue) and toggleable official SITP zone areas.
      *
      * Hidden at city zoom to avoid clutter and faded in smoothly starting at [appearAtZoom].
      */
@@ -140,6 +173,31 @@ object TransitOverlayConfig {
         val radiusAtZoom16      = 3.2.dp
         val radiusAtZoom17_5    = 5.5.dp
         val radiusAtZoom19      = 8.0.dp
+
+        /** Official 9 SITP zonal area polygons toggled from the top-right map control. */
+        object Zones {
+            /** Official-color polygon fill opacity at city zoom, fading toward transparent as zoom increases. */
+            const val fillOpacity      = 0.30f
+            const val fillMinOpacity   = 0.0f
+            const val fadeOutStartZoom = 11.5f
+            const val fadeOutEndZoom   = 16.0f
+
+            /** Zone boundary stroke opacity (also fading as zoom increases) and zoom-scaled widths. */
+            const val outlineOpacity    = 0.65f
+            const val outlineMinOpacity = 0.08f
+            val outlineWidthMin         = 1.2.dp
+            val outlineWidthMax         = 2.4.dp
+
+            /** Centered zone label zoom range (visible at city/district zoom, fades out at street zoom). */
+            const val labelMinZoom          = 9.5f
+            const val labelFadeOutStartZoom = 13.8f
+            const val labelFadeOutEndZoom   = 14.6f
+            const val labelMaxOpacity       = 0.82f
+            val labelTextSizeMin            = 10.sp
+            val labelTextSizeMax            = 12.sp
+            val labelHaloWidth              = 1.4.dp
+            val labelHaloBlur               = 0.8.dp
+        }
     }
 
     /** Subtle halo drawn around every dot (tinted with map land color) to separate nearby markers. */

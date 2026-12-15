@@ -7,6 +7,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 
@@ -24,7 +25,7 @@ val LocalMapVM = staticCompositionLocalOf<MapVM> { error("MapVM has not been pro
 
 /**
  * Activity-scoped ViewModel managing Bogotá transit station synchronization, selection state,
- * and GeoJSON serialization for the MapLibre overlay layers.
+ * SITP zone overlay visibility, and GeoJSON serialization for the MapLibre overlay layers.
  *
  * Runs a lightweight fingerprint check once per app launch (surviving configuration
  * changes such as light/dark theme switches without re-triggering network calls).
@@ -37,15 +38,22 @@ class MapVM(
     private val _selectedStationKey = MutableStateFlow<String?>(null)
     val selectedStationKey: StateFlow<String?> = _selectedStationKey.asStateFlow()
 
+    private val _showSitpZones = MutableStateFlow(false)
+    val showSitpZones: StateFlow<Boolean> = _showSitpZones.asStateFlow()
+
     val geoJsonBundle: StateFlow<TransitGeoJsonBundle> = combine(
         repository.tmStations,
         repository.tmWagons,
+        repository.tmTrunkLines,
         repository.sitpStops,
-    ) { stations, wagons, sitpStops ->
+        repository.sitpZones,
+    ) { stations, wagons, trunkLines, sitpStops, sitpZones ->
         TransitGeoJson.buildBundle(
             stations = stations,
             wagons = wagons,
+            trunkLines = trunkLines,
             sitpStops = sitpStops,
+            sitpZones = sitpZones,
         )
     }
         .flowOn(Dispatchers.Default)
@@ -63,6 +71,10 @@ class MapVM(
 
     fun selectStation(stationKey: String?) {
         _selectedStationKey.value = stationKey
+    }
+
+    fun toggleSitpZones() {
+        _showSitpZones.update { !it }
     }
 
     fun forceRefresh() {
