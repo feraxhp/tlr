@@ -37,6 +37,7 @@ kotlin {
             implementation(libs.kotlinx.datetime)
             implementation(libs.room.runtime)
             implementation(libs.ktheme)
+            implementation(libs.navigation)
             implementation(libs.material.icons.extended)
             implementation(libs.kotlinx.serialization.json)
         }

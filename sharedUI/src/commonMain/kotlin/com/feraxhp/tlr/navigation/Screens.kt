@@ -1,8 +1,8 @@
 package com.feraxhp.tlr.navigation
 
-import androidx.compose.ui.geometry.Offset
+import com.feraxhp.navigation.CircularRevealKey
 import androidx.navigation3.runtime.NavKey
-import com.feraxhp.tlr.navigation.serializers.OffsetSerializer
+import androidx.compose.ui.geometry.Offset
 import kotlinx.serialization.Serializable
 
 
@@ -12,10 +12,13 @@ sealed class Screens: NavKey {
 
     @Serializable
     data class History(
-        @Serializable(with = OffsetSerializer::class)
-        val origin: Offset? = null): Screens()
+        val originX: Float,
+        val originY: Float
+    ) : Screens(), CircularRevealKey {
+        override val origin: Offset
+            get() = Offset(originX, originY)
+    }
 
     @Serializable
     data object Error: Screens()
-
 }

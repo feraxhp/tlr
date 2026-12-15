@@ -19,9 +19,11 @@ ktheme = "0.1.0"
 androidx-core-splashscreen = "1.2.0"
 sqliteBundled = "2.7.0"
 kotlinx-serialization = "1.11.0"
+navigation = "0.1.1"
 
 [libraries]
 
+navigation = { module = "com.feraxhp.navigation:navigation", version.ref = "navigation" }
 compose-runtime = { module = "org.jetbrains.compose.runtime:runtime", version.ref = "compose-multiplatform" }
 compose-ui = { module = "org.jetbrains.compose.ui:ui", version.ref = "compose-multiplatform" }
 compose-foundation = { module = "org.jetbrains.compose.foundation:foundation", version.ref = "compose-multiplatform" }

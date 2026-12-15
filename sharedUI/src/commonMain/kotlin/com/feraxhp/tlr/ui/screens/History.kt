@@ -17,7 +17,6 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CreditCard
 import androidx.compose.material.icons.filled.DirectionsBusFilled
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Scaffold
@@ -33,11 +32,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.feraxhp.tlr.animations.LocalTransitionManager
-import com.feraxhp.tlr.animations.TransitionType
+import com.feraxhp.navigation.LocalNavigator
+import com.feraxhp.navigation.pop
 import com.feraxhp.tlr.data.entities.Transaction
-import com.feraxhp.tlr.navigation.LocalNavigator
-import com.feraxhp.tlr.navigation.pop
 import com.feraxhp.tlr.ui.components.history.GroupedHistoryChip
 import com.feraxhp.tlr.ui.components.history.HistoryChip
 import com.feraxhp.tlr.ui.components.history.HistoryItem
@@ -46,13 +43,10 @@ import com.feraxhp.tlr.viewModel.BalanceReadState
 import com.feraxhp.tlr.viewModel.LocalReadVM
 
 @Suppress("RememberInComposition")
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HistoryScreen() {
     val navigator = LocalNavigator.current;
     val readVM = LocalReadVM.current;
-    // val transition = LocalTransitionManager.current;
-
 
     val cards by readVM.cards().collectAsStateWithLifecycle(initialValue = listOf())
     val balance by readVM.balance.collectAsStateWithLifecycle()

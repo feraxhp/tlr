@@ -30,9 +30,9 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.feraxhp.tlr.navigation.LocalNavigator
+import com.feraxhp.navigation.LocalNavigator
+import com.feraxhp.navigation.push
 import com.feraxhp.tlr.navigation.Screens
-import com.feraxhp.tlr.navigation.push
 import com.feraxhp.tlr.ui.components.NfcCard
 import com.feraxhp.tlr.ui.components.cards.EmptyCard
 import com.feraxhp.tlr.ui.components.cards.ErrorCard
@@ -77,7 +77,10 @@ fun HomeScreen() {
                             )
                         },
                         onClick = {
-                            navigator.push(Screens.History(origin = historyPosition))
+                            navigator.push(Screens.History(
+                                historyPosition?.x ?: 0f,
+                                historyPosition?.y ?: 0f,
+                            ))
                         }
                     ) {
                         Icon(
