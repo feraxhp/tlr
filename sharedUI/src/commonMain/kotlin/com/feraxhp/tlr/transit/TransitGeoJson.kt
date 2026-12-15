@@ -1,6 +1,9 @@
 package com.feraxhp.tlr.transit
 
 import kotlin.math.hypot
+import kotlin.math.cos
+import kotlin.math.sin
+import kotlin.math.PI
 
 import androidx.compose.runtime.Immutable
 
@@ -11,9 +14,12 @@ import com.feraxhp.tlr.transit.data.entities.SitpZoneEntity
 import com.feraxhp.tlr.transit.data.entities.TmWagonEntity
 
 
-private const val EMPTY_COLLECTION      = """{"type":"FeatureCollection","features":[]}"""
-private const val PORTAL_STATION_TYPE   = 1
-private const val MAX_STATION_MATCH_DEG = 0.0045 // ~500m in Bogotá latitude/longitude degrees
+private const val EMPTY_COLLECTION       = """{"type":"FeatureCollection","features":[]}"""
+private const val PORTAL_STATION_TYPE    = 1
+private const val MAX_STATION_MATCH_DEG  = 0.0045 // ~500m in Bogotá latitude/longitude degrees
+private const val RADIUS_CIRCLE_SEGMENTS = 48
+private const val METERS_PER_DEG_LAT     = 111_320.0
+private const val METERS_PER_DEG_LON_BOG = 110_950.0
 
 @Immutable
 data class TransitGeoJsonBundle(
@@ -39,6 +45,7 @@ data class TransitGeoJsonBundle(
 data class SelectionGeoJsonBundle(
     val routesJson: String = EMPTY_COLLECTION,
     val stopsJson: String  = EMPTY_COLLECTION,
+    val radiusJson: String = EMPTY_COLLECTION,
 )
 
 /**
@@ -403,8 +410,8 @@ object TransitGeoJson {
 
     /**
      * Serializes the currently active route segments (clipped strictly between origin/transfer/
-     * destination stops when applicable) and highlighted stops into compact GeoJSON collections
-     * for the MapLibre selection overlay layers.
+     * destination stops when applicable), highlighted stops, and optional SITP destination
+     * walking-radius circle into compact GeoJSON collections for MapLibre selection overlays.
      */
     fun buildSelectionBundle(
         activeSegments: List<ActiveRouteSegment>,
@@ -412,8 +419,11 @@ object TransitGeoJson {
         transferStopKeys: Set<String>,
         routeStopKeys: Set<String>,
         stopLocations: Map<String, StopLocation>,
+        destinationRadiusCenter: StopLocation? = null,
+        destinationRadiusMeters: Int = 0,
     ): SelectionGeoJsonBundle {
-        if (activeSegments.isEmpty() && selectedStopKeys.isEmpty() && transferStopKeys.isEmpty()) {
+        val hasRadius = (destinationRadiusCenter != null) && (destinationRadiusMeters > 0)
+        if (activeSegments.isEmpty() && selectedStopKeys.isEmpty() && transferStopKeys.isEmpty() && !hasRadius) {
             return SelectionGeoJsonBundle()
         }
 
@@ -425,7 +435,33 @@ object TransitGeoJson {
                 routeStopKeys = routeStopKeys,
                 stopLocations = stopLocations,
             ),
+            radiusJson = if (hasRadius) {
+                buildDestinationRadiusGeoJson(destinationRadiusCenter, destinationRadiusMeters)
+            } else {
+                EMPTY_COLLECTION
+            },
         )
+    }
+
+    private fun buildDestinationRadiusGeoJson(
+        center: StopLocation,
+        radiusMeters: Int,
+    ): String {
+        val dLat = radiusMeters / METERS_PER_DEG_LAT
+        val dLon = radiusMeters / METERS_PER_DEG_LON_BOG
+        return buildString(capacity = RADIUS_CIRCLE_SEGMENTS * 28 + 120) {
+            append("""{"type":"FeatureCollection","features":[{"type":"Feature","geometry":{"type":"Polygon","coordinates":[[""")
+            for (i in 0..RADIUS_CIRCLE_SEGMENTS) {
+                if (i > 0) append(',')
+                val angle = (2.0 * PI * (i % RADIUS_CIRCLE_SEGMENTS)) / RADIUS_CIRCLE_SEGMENTS
+                val lon   = center.longitude + (cos(angle) * dLon)
+                val lat   = center.latitude + (sin(angle) * dLat)
+                append('[').append(lon).append(',').append(lat).append(']')
+            }
+            append("""]]},"properties":{""")
+            appendJsonField("radiusMeters", radiusMeters, first = true)
+            append("}}]}")
+        }
     }
 
     private fun buildSelectedRoutesGeoJson(
@@ -444,22 +480,22 @@ object TransitGeoJson {
                 val route     = segment.route
                 val rawCoords = decodePolyline(route.encodedPolyline)
                 val coords    = if (segment.fromStopKey != null && segment.toStopKey != null) {
-                    val fromLoc = stopLocations[segment.fromStopKey]
-                    val toLoc   = stopLocations[segment.toStopKey]
-                    val clipped = if (fromLoc != null && toLoc != null && rawCoords.size >= 2) {
-                        clipPolylineBetween(rawCoords, fromLoc, toLoc)
-                    } else {
-                        emptyList()
-                    }
-                    clipped.ifEmpty {
+                    clipSegmentPolyline(
+                        rawCoords = rawCoords,
+                        fromStopKey = segment.fromStopKey,
+                        toStopKey = segment.toStopKey,
+                        stopKeys = segment.stopKeys,
+                        stopLocations = stopLocations,
+                        routeStops = route.stops,
+                    ).ifEmpty {
                         segment.stopKeys.mapNotNull { key ->
-                            stopLocations[key]?.let { it.longitude to it.latitude }
+                            resolveStopLocation(key, stopLocations)?.let { it.longitude to it.latitude }
                         }
                     }
                 } else {
                     rawCoords.ifEmpty {
                         segment.stopKeys.mapNotNull { key ->
-                            stopLocations[key]?.let { it.longitude to it.latitude }
+                            resolveStopLocation(key, stopLocations)?.let { it.longitude to it.latitude }
                         }
                     }
                 }
@@ -500,7 +536,7 @@ object TransitGeoJson {
             append("""{"type":"FeatureCollection","features":[""")
             var count = 0
             allKeys.forEach { key ->
-                val location = stopLocations[key] ?: return@forEach
+                val location = resolveStopLocation(key, stopLocations) ?: return@forEach
                 val role = when (key) {
                     in selectedStopKeys -> "selected"
                     in transferStopKeys -> "transfer"

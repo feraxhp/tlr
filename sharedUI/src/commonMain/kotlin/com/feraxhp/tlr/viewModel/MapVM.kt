@@ -18,7 +18,9 @@ import androidx.lifecycle.ViewModel
 
 import co.touchlab.kermit.Logger
 
+import com.feraxhp.tlr.transit.data.entities.SitpStopEntity
 import com.feraxhp.tlr.transit.loadBundledTransitRouteIndex
+import com.feraxhp.tlr.transit.filterSitpStopsWithRoutes
 import com.feraxhp.tlr.transit.SelectionGeoJsonBundle
 import com.feraxhp.tlr.transit.TransitSelectionEngine
 import com.feraxhp.tlr.transit.TransitSelectionState
@@ -28,15 +30,31 @@ import com.feraxhp.tlr.transit.TransitRouteIndex
 import com.feraxhp.tlr.transit.TransitRepository
 import com.feraxhp.tlr.transit.TransitSyncState
 import com.feraxhp.tlr.transit.TransitGeoJson
+import com.feraxhp.tlr.transit.distanceMeters
+import com.feraxhp.tlr.map.location.UserLocation
 import com.feraxhp.tlr.transit.SelectedStop
 import com.feraxhp.tlr.transit.TransitRoute
 import com.feraxhp.tlr.transit.isTmStopKey
 
 
+const val MAX_SITP_DESTINATION_RADIUS_METERS  = 600
+const val SITP_DESTINATION_RADIUS_STEP_METERS = 50
+
 private const val MAX_SEARCH_STOPS  = 18
 private const val MAX_SEARCH_ROUTES = 14
+private const val MAX_NEARBY_STOPS  = 5
 
 val LocalMapVM = staticCompositionLocalOf<MapVM> { error("MapVM has not been provided") }
+
+/**
+ * Nearby transit station or SITP stop ranked by planar walking distance from the user's
+ * live GPS position, shown in the search dropdown before typing a query.
+ */
+@Immutable
+data class NearbyStopItem(
+    val stop: SelectedStop,
+    val distanceMeters: Double,
+)
 
 /**
  * Live search hits matching the user's query across transit routes and stations/stops.
@@ -57,6 +75,7 @@ private data class SelectionInput(
     val showAllSingleStopRoutes: Boolean = false,
     val selectedJourneyIds: Set<String>  = emptySet(),
     val inspectedRouteId: String?        = null,
+    val sitpDestinationRadiusMeters: Int = 0,
     val isSheetDismissed: Boolean        = false,
 )
 
@@ -79,13 +98,27 @@ class MapVM(
     private val _searchQuery = MutableStateFlow("")
     val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
 
+    private val _userLocation   = MutableStateFlow<UserLocation?>(null)
     private val _routeIndex     = MutableStateFlow(TransitRouteIndex.Empty)
     private val _selectionInput = MutableStateFlow(SelectionInput())
+
+    private val activeSitpStops: StateFlow<List<SitpStopEntity>> = combine(
+        repository.sitpStops,
+        _routeIndex,
+    ) { sitpStops, routeIndex ->
+        filterSitpStopsWithRoutes(sitpStops = sitpStops, routeIndex = routeIndex)
+    }
+        .flowOn(Dispatchers.Default)
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000),
+            initialValue = emptyList(),
+        )
 
     private val stopDirectory: StateFlow<TransitStopDirectory> = combine(
         repository.tmStations,
         repository.tmTrunkLines,
-        repository.sitpStops,
+        activeSitpStops,
     ) { stations, trunkLines, sitpStops ->
         TransitStopDirectory.build(
             tmStations = stations,
@@ -104,7 +137,7 @@ class MapVM(
         repository.tmStations,
         repository.tmWagons,
         repository.tmTrunkLines,
-        repository.sitpStops,
+        activeSitpStops,
         repository.sitpZones,
     ) { stations, wagons, trunkLines, sitpStops, sitpZones ->
         TransitGeoJson.buildBundle(
@@ -136,6 +169,7 @@ class MapVM(
             isSheetDismissed = input.isSheetDismissed,
             directory = directory,
             routeIndex = routeIndex,
+            sitpDestinationRadiusMeters = input.sitpDestinationRadiusMeters,
         )
     }
         .flowOn(Dispatchers.Default)
@@ -149,18 +183,23 @@ class MapVM(
         selectionState,
         stopDirectory,
     ) { state, directory ->
-        val selectedKeys = state.selectedStops.mapTo(HashSet()) { it.stopKey }
+        val selectedKeys      = state.selectedStops.mapTo(HashSet()) { it.stopKey }
         val visibleRouteStops = if (state.isTmOnlyMode && (state.inspectedRoute == null)) {
             state.highlightedStopKeys.filterTo(HashSet(), ::isTmStopKey)
         } else {
             state.highlightedStopKeys
         }
+        val showRadius = (state.inspectedRoute == null) &&
+            (state.destinationRadiusCenter != null) &&
+            (state.sitpDestinationRadiusMeters > 0)
         TransitGeoJson.buildSelectionBundle(
             activeSegments = state.activeSegments,
             selectedStopKeys = selectedKeys,
             transferStopKeys = state.transferStopKeys,
             routeStopKeys = visibleRouteStops,
             stopLocations = directory.locationsByKey,
+            destinationRadiusCenter = if (showRadius) state.destinationRadiusCenter else null,
+            destinationRadiusMeters = if (showRadius) state.sitpDestinationRadiusMeters else 0,
         )
     }
         .flowOn(Dispatchers.Default)
@@ -168,6 +207,26 @@ class MapVM(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(5_000),
             initialValue = SelectionGeoJsonBundle(),
+        )
+
+    val nearbyStops: StateFlow<List<NearbyStopItem>> = combine(
+        _userLocation,
+        _selectionInput,
+        stopDirectory,
+    ) { location, input, directory ->
+        if (location == null) return@combine emptyList()
+        val tmOnly = input.selectedStopKeys.firstOrNull()?.let(::isTmStopKey) == true
+        findNearbyStops(
+            location = location,
+            tmOnly = tmOnly,
+            directory = directory,
+        )
+    }
+        .flowOn(Dispatchers.Default)
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000),
+            initialValue = emptyList(),
         )
 
     val searchResults: StateFlow<MapSearchResults> = combine(
@@ -216,6 +275,28 @@ class MapVM(
 
     fun clearSearchQuery() {
         _searchQuery.value = ""
+    }
+
+    /**
+     * Publishes the latest precise GPS position so the empty search state can rank
+     * nearby stations and stops around the user.
+     */
+    fun updateUserLocation(location: UserLocation?) {
+        _userLocation.value = location
+    }
+
+    /**
+     * Updates the walking action radius (in meters) around the destination stop in SITP mode.
+     */
+    fun setSitpDestinationRadius(radiusMeters: Int) {
+        val clamped = radiusMeters.coerceIn(0, MAX_SITP_DESTINATION_RADIUS_METERS)
+        _selectionInput.update { current ->
+            if (current.sitpDestinationRadiusMeters == clamped) {
+                current
+            } else {
+                current.copy(sitpDestinationRadiusMeters = clamped)
+            }
+        }
     }
 
     /**
@@ -437,6 +518,38 @@ class MapVM(
 
     override fun onCleared() {
         repository.close()
+    }
+}
+
+private fun findNearbyStops(
+    location: UserLocation,
+    tmOnly: Boolean,
+    directory: TransitStopDirectory,
+): List<NearbyStopItem> {
+    if (!location.longitude.isFinite() || !location.latitude.isFinite()) return emptyList()
+
+    val candidates = ArrayList<NearbyStopItem>(
+        directory.tmStationsByKey.size + if (tmOnly) 0 else directory.sitpStopsByKey.size,
+    )
+
+    directory.tmStationsByKey.values.forEach { stop ->
+        val dist = distanceMeters(location.longitude, location.latitude, stop.longitude, stop.latitude)
+        candidates.add(NearbyStopItem(stop = stop, distanceMeters = dist))
+    }
+
+    if (!tmOnly) {
+        directory.sitpStopsByKey.values.forEach { stop ->
+            val dist = distanceMeters(location.longitude, location.latitude, stop.longitude, stop.latitude)
+            candidates.add(NearbyStopItem(stop = stop, distanceMeters = dist))
+        }
+    }
+
+    if (candidates.isEmpty()) return emptyList()
+    candidates.sortBy { it.distanceMeters }
+    return if (candidates.size > MAX_NEARBY_STOPS) {
+        candidates.subList(0, MAX_NEARBY_STOPS)
+    } else {
+        candidates
     }
 }
 

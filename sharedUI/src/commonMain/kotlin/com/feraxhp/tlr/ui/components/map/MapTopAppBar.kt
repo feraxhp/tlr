@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.rounded.DirectionsBus
+import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Train
@@ -61,6 +62,7 @@ import androidx.compose.ui.unit.dp
 import com.feraxhp.tlr.map.style.TransitOverlayConfig
 import com.feraxhp.tlr.map.style.TransitZoneColors
 import com.feraxhp.tlr.viewModel.MapSearchResults
+import com.feraxhp.tlr.viewModel.NearbyStopItem
 import com.feraxhp.tlr.transit.SelectedStop
 import com.feraxhp.tlr.transit.TransitRoute
 
@@ -81,6 +83,8 @@ fun MapTopAppBar(
     isSearchActive: Boolean,
     searchQuery: String,
     searchResults: MapSearchResults,
+    nearbyStops: List<NearbyStopItem>,
+    isTmOnlyMode: Boolean,
     onBackClick: () -> Unit,
     onOpenSearch: () -> Unit,
     onCloseSearch: () -> Unit,
@@ -93,6 +97,7 @@ fun MapTopAppBar(
     val containerColor = colorScheme.surfaceContainerHigh.copy(alpha = 0.92f)
     val borderStroke   = BorderStroke(0.75.dp, colorScheme.outlineVariant.copy(alpha = 0.42f))
     val backEventState = rememberNavigationEventState(NavigationEventInfo.None)
+    val showDropdown   = isSearchActive && (searchQuery.isNotBlank() || nearbyStops.isNotEmpty())
 
     NavigationBackHandler(
         state = backEventState,
@@ -132,23 +137,36 @@ fun MapTopAppBar(
         }
 
         AnimatedVisibility(
-            visible = isSearchActive && searchQuery.isNotBlank(),
+            visible = showDropdown,
             enter = fadeIn(animationSpec = tween(160)) + expandVertically(animationSpec = tween(180)),
             exit = fadeOut(animationSpec = tween(120)) + shrinkVertically(animationSpec = tween(150)),
         ) {
-            SearchResultsDropdown(
-                results = searchResults,
-                containerColor = colorScheme.surfaceContainerHigh.copy(alpha = 0.96f),
-                borderStroke = borderStroke,
-                onSelectStop = { stopKey ->
-                    onSelectStop(stopKey)
-                    onCloseSearch()
-                },
-                onSelectRoute = { routeId ->
-                    onSelectRoute(routeId)
-                    onCloseSearch()
-                },
-            )
+            if (searchQuery.isBlank()) {
+                NearbyStopsDropdown(
+                    nearbyStops = nearbyStops,
+                    isTmOnlyMode = isTmOnlyMode,
+                    containerColor = colorScheme.surfaceContainerHigh.copy(alpha = 0.96f),
+                    borderStroke = borderStroke,
+                    onSelectStop = { stopKey ->
+                        onSelectStop(stopKey)
+                        onCloseSearch()
+                    },
+                )
+            } else {
+                SearchResultsDropdown(
+                    results = searchResults,
+                    containerColor = colorScheme.surfaceContainerHigh.copy(alpha = 0.96f),
+                    borderStroke = borderStroke,
+                    onSelectStop = { stopKey ->
+                        onSelectStop(stopKey)
+                        onCloseSearch()
+                    },
+                    onSelectRoute = { routeId ->
+                        onSelectRoute(routeId)
+                        onCloseSearch()
+                    },
+                )
+            }
         }
     }
 }
@@ -344,6 +362,65 @@ private fun SearchTopBarRow(
 }
 
 @Composable
+private fun NearbyStopsDropdown(
+    nearbyStops: List<NearbyStopItem>,
+    isTmOnlyMode: Boolean,
+    containerColor: androidx.compose.ui.graphics.Color,
+    borderStroke: BorderStroke,
+    onSelectStop: (String) -> Unit,
+) {
+    val colorScheme = MaterialTheme.colorScheme
+
+    Surface(
+        shape = RoundedCornerShape(22.dp),
+        color = containerColor,
+        tonalElevation = TopTonalElevation,
+        shadowElevation = 8.dp,
+        border = borderStroke,
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(max = 320.dp),
+    ) {
+        LazyColumn(
+            contentPadding = PaddingValues(vertical = 8.dp),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            item(key = "nearby_header") {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.MyLocation,
+                        contentDescription = null,
+                        tint = colorScheme.primary,
+                        modifier = Modifier.size(15.dp),
+                    )
+                    Text(
+                        text = if (isTmOnlyMode) "Cerca de mí · TransMilenio" else "Cerca de mí",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = colorScheme.primary,
+                    )
+                }
+            }
+
+            items(
+                items = nearbyStops,
+                key = { "nearby_stop_${it.stop.stopKey}" },
+            ) { item ->
+                SearchStopResultRow(
+                    stop = item.stop,
+                    distanceLabel = formatExactMeters(item.distanceMeters),
+                    onClick = { onSelectStop(item.stop.stopKey) },
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun SearchResultsDropdown(
     results: MapSearchResults,
     containerColor: androidx.compose.ui.graphics.Color,
@@ -451,6 +528,7 @@ private fun SearchSectionLabel(title: String) {
 private fun SearchStopResultRow(
     stop: SelectedStop,
     onClick: () -> Unit,
+    distanceLabel: String? = null,
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val isTm        = stop is SelectedStop.TransMilenio
@@ -519,6 +597,15 @@ private fun SearchStopResultRow(
                 color = colorScheme.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
+            )
+        }
+
+        if (distanceLabel != null) {
+            SmallInfoChip(
+                icon = null,
+                label = distanceLabel,
+                containerColor = colorScheme.secondaryContainer,
+                contentColor = colorScheme.onSecondaryContainer,
             )
         }
     }

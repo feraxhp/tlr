@@ -125,6 +125,7 @@ fun MapScreen(
     val showTrunkLines by mapVM.showTrunkLines.collectAsStateWithLifecycle()
     val searchQuery by mapVM.searchQuery.collectAsStateWithLifecycle()
     val searchResults by mapVM.searchResults.collectAsStateWithLifecycle()
+    val nearbyStops by mapVM.nearbyStops.collectAsStateWithLifecycle()
 
     val coroutineScope   = rememberCoroutineScope()
     val colorScheme      = MaterialTheme.colorScheme
@@ -152,6 +153,11 @@ fun MapScreen(
             askedLocationOnEnter = true
             locationController.requestPermission()
         }
+    }
+
+    // Publish live precise coordinates to MapVM so empty search ranks nearby stations.
+    LaunchedEffect(locationController.location) {
+        mapVM.updateUserLocation(locationController.location)
     }
 
     val userLocationGeoJson = remember(locationController.location) {
@@ -513,6 +519,7 @@ fun MapScreen(
             onRemoveStop = mapVM::removeSelectedStop,
             onReorderStop = mapVM::reorderSelectedStop,
             onReverseStopOrder = mapVM::reverseStopOrder,
+            onSitpDestinationRadiusChange = mapVM::setSitpDestinationRadius,
             onClearSelection = mapVM::clearSelection,
             onDismissSheet = mapVM::dismissSheet,
             onShowSheet = mapVM::showSheet,
@@ -525,6 +532,8 @@ fun MapScreen(
             isSearchActive = isSearchActive,
             searchQuery = searchQuery,
             searchResults = searchResults,
+            nearbyStops = nearbyStops,
+            isTmOnlyMode = selectionState.isTmOnlyMode,
             onBackClick = { navigator.pop() },
             onOpenSearch = { isSearchActive = true },
             onCloseSearch = {

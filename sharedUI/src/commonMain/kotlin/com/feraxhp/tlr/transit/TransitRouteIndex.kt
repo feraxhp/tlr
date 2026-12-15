@@ -308,6 +308,107 @@ fun clipPolylineBetween(
     return clipPolylineForward(coords.asReversed(), fromLoc, toLoc)
 }
 
+/**
+ * Resolves a [StopLocation] from [stopLocations] by exact [stopKey], falling back to the
+ * base SITP cenefa before `'_'` for GTFS bay aliases (e.g., `"sitp:073A07_TM."` -> `"sitp:073A07"`).
+ */
+fun resolveStopLocation(
+    stopKey: String,
+    stopLocations: Map<String, StopLocation>,
+): StopLocation? {
+    stopLocations[stopKey]?.let { return it }
+    if (isSitpStopKey(stopKey)) {
+        val underscoreIdx = stopKey.indexOf('_')
+        if (underscoreIdx > 5) {
+            stopLocations[stopKey.substring(0, underscoreIdx)]?.let { return it }
+        }
+    }
+    return null
+}
+
+/**
+ * Clips [rawCoords] for a directional route segment between [fromStopKey] and [toStopKey].
+ *
+ * When an endpoint stop key is missing from [stopLocations] (e.g. a GTFS-only feeder bay
+ * such as `"sitp:212A13_TM1"`), interpolates a corridor anchor from its nearest located
+ * neighbors along [routeStops] (or falls back to the first/last located stops in [stopKeys])
+ * so the real street polyline is still clipped cleanly without cutting across buildings.
+ */
+fun clipSegmentPolyline(
+    rawCoords: List<Pair<Double, Double>>,
+    fromStopKey: String?,
+    toStopKey: String?,
+    stopKeys: List<String>,
+    stopLocations: Map<String, StopLocation>,
+    routeStops: List<TransitRouteStop> = emptyList(),
+): List<Pair<Double, Double>> {
+    if (rawCoords.size < 2) return emptyList()
+    if (fromStopKey == null || toStopKey == null) return rawCoords
+
+    val fromLoc = resolveStopLocation(fromStopKey, stopLocations)
+        ?: interpolateStopLocationFromRoute(fromStopKey, routeStops, stopLocations)
+        ?: stopKeys.firstNotNullOfOrNull { resolveStopLocation(it, stopLocations) }
+    val toLoc   = resolveStopLocation(toStopKey, stopLocations)
+        ?: interpolateStopLocationFromRoute(toStopKey, routeStops, stopLocations)
+        ?: stopKeys.asReversed().firstNotNullOfOrNull { resolveStopLocation(it, stopLocations) }
+
+    if (fromLoc != null && toLoc != null) {
+        val samePoint = distanceMeters(
+            fromLoc.longitude,
+            fromLoc.latitude,
+            toLoc.longitude,
+            toLoc.latitude,
+        ) < MIN_DEDUP_VERTEX_METERS
+        if (!samePoint) {
+            val clipped = clipPolylineBetween(rawCoords, fromLoc, toLoc)
+            if (clipped.size >= 2) return clipped
+        }
+    }
+
+    return emptyList()
+}
+
+private fun interpolateStopLocationFromRoute(
+    targetStopKey: String,
+    routeStops: List<TransitRouteStop>,
+    stopLocations: Map<String, StopLocation>,
+): StopLocation? {
+    if (routeStops.isEmpty()) return null
+    val targetIdx = routeStops.indexOfFirst { it.stopKey == targetStopKey }
+    if (targetIdx < 0) return null
+
+    var prevLoc: StopLocation? = null
+    for (i in (targetIdx - 1) downTo 0) {
+        val loc = resolveStopLocation(routeStops[i].stopKey, stopLocations)
+        if (loc != null) {
+            prevLoc = loc
+            break
+        }
+    }
+
+    var nextLoc: StopLocation? = null
+    for (i in (targetIdx + 1) until routeStops.size) {
+        val loc = resolveStopLocation(routeStops[i].stopKey, stopLocations)
+        if (loc != null) {
+            nextLoc = loc
+            break
+        }
+    }
+
+    return when {
+        (prevLoc != null) && (nextLoc != null) -> StopLocation(
+            stopKey = targetStopKey,
+            name = targetStopKey,
+            longitude = (prevLoc.longitude + nextLoc.longitude) * 0.5,
+            latitude = (prevLoc.latitude + nextLoc.latitude) * 0.5,
+            isTm = isTmStopKey(targetStopKey),
+        )
+        prevLoc != null -> prevLoc
+        nextLoc != null -> nextLoc
+        else            -> null
+    }
+}
+
 private data class SegmentProjection(
     val segmentIndex: Int,
     val t: Double,
@@ -456,8 +557,9 @@ private fun projectOntoSegment(
 }
 
 /**
- * Merges weekday/weekend schedule variants that share the exact same agency, route code, and
- * destination name while preserving every underlying GTFS `route_id` for GTFS-Realtime matching.
+ * Merges weekday/weekend and Sunday `"Ciclovía"` schedule variants that share the same
+ * agency, route code, and base destination name while preserving every underlying GTFS
+ * `route_id` for GTFS-Realtime matching and preferring the regular (non-Ciclovía) route.
  */
 private fun mergeScheduleVariants(dtos: List<CompactGtfsRouteDto>): List<TransitRoute> {
     if (dtos.isEmpty()) return emptyList()
@@ -467,14 +569,16 @@ private fun mergeScheduleVariants(dtos: List<CompactGtfsRouteDto>): List<Transit
         val key = VariantKey(
             agencyId = dto.agencyId,
             shortName = dto.shortName.trim().uppercase(),
-            longName = dto.longName.trim().lowercase(),
+            longName = normalizeVariantLongName(dto.longName),
         )
         grouped.getOrPut(key) { ArrayList(2) }.add(dto)
     }
 
     return grouped.values.map { variants ->
-        val primary = variants.maxBy { it.stops.size }
-        val gtfsIds = variants.mapTo(LinkedHashSet(variants.size)) { it.id }
+        val regularVariants = variants.filterNot { isCicloviaVariant(it.longName) }
+        val primaryPool     = regularVariants.ifEmpty { variants }
+        val primary         = primaryPool.maxBy { it.stops.size }
+        val gtfsIds         = variants.mapTo(LinkedHashSet(variants.size)) { it.id }
 
         val parsedStops = primary.stops.mapNotNull(::parseStopToken)
         val stopKeySet  = HashSet<String>(parsedStops.size * 2)
@@ -487,13 +591,12 @@ private fun mergeScheduleVariants(dtos: List<CompactGtfsRouteDto>): List<Transit
             }
         }
 
-        // Fill in any extra wagon hints from secondary schedule variants without altering stop order.
+        // Fill in extra wagon hints from secondary schedule variants without altering stop order.
         variants.forEach { variant ->
             if (variant === primary) return@forEach
             variant.stops.forEach { token ->
                 val parsed = parseStopToken(token) ?: return@forEach
-                stopKeySet.add(parsed.stopKey)
-                if (parsed.wagonHint != null && parsed.stopKey !in wagonByStop) {
+                if (parsed.wagonHint != null && parsed.stopKey in stopKeySet && parsed.stopKey !in wagonByStop) {
                     wagonByStop[parsed.stopKey] = parsed.wagonHint
                 }
             }
@@ -512,6 +615,20 @@ private fun mergeScheduleVariants(dtos: List<CompactGtfsRouteDto>): List<Transit
             wagonByStopKey = wagonByStop,
         )
     }.sortedWith(TransitRouteIndex.ROUTE_COMPARATOR)
+}
+
+internal fun isCicloviaVariant(longName: String): Boolean {
+    val lower = longName.trim().lowercase()
+    return lower.endsWith("ciclovía") || lower.endsWith("ciclovia")
+}
+
+internal fun normalizeVariantLongName(longName: String): String {
+    return longName
+        .trim()
+        .lowercase()
+        .removeSuffix("ciclovía")
+        .removeSuffix("ciclovia")
+        .trim()
 }
 
 private fun parseStopToken(token: String): TransitRouteStop? {

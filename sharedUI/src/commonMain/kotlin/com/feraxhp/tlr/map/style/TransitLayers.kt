@@ -57,6 +57,8 @@ private const val LAYER_SITP_ZONES_FILL          = "tlr_sitp_zones_fill"
 private const val LAYER_SITP_ZONES_OUTLINE       = "tlr_sitp_zones_outline"
 private const val LAYER_SITP_ZONES_LABELS        = "tlr_sitp_zones_labels"
 private const val LAYER_TM_TRUNK_LINES           = "tlr_tm_trunk_lines"
+private const val LAYER_SELECTION_RADIUS_FILL    = "tlr_selection_radius_fill"
+private const val LAYER_SELECTION_RADIUS_OUTLINE = "tlr_selection_radius_outline"
 private const val LAYER_SELECTION_ROUTE_CASING   = "tlr_selection_route_casing"
 private const val LAYER_SELECTION_ROUTE_TRANSFER = "tlr_selection_route_transfer"
 private const val LAYER_SELECTION_ROUTE_DIRECT   = "tlr_selection_route_direct"
@@ -178,6 +180,7 @@ fun TransitLayers(
     val sitpZonesSource       = rememberGeoJsonSource(data = GeoJsonData.JsonString(bundle.sitpZonesJson))
     val sitpZoneLabelsSource  = rememberGeoJsonSource(data = GeoJsonData.JsonString(bundle.sitpZoneLabelsJson))
     val tmTrunkLinesSource    = rememberGeoJsonSource(data = GeoJsonData.JsonString(bundle.tmTrunkLinesJson))
+    val selectionRadiusSource = rememberGeoJsonSource(data = GeoJsonData.JsonString(selectionBundle.radiusJson))
     val selectionRoutesSource = rememberGeoJsonSource(data = GeoJsonData.JsonString(selectionBundle.routesJson))
     val selectionStopsSource  = rememberGeoJsonSource(data = GeoJsonData.JsonString(selectionBundle.stopsJson))
     val sitpSource            = rememberGeoJsonSource(data = GeoJsonData.JsonString(bundle.sitpStopsJson))
@@ -201,6 +204,11 @@ fun TransitLayers(
         source = tmTrunkLinesSource,
         visible = showTrunkLines,
         fallbackColor = colors.wagon,
+    )
+
+    SelectionRadiusLayers(
+        source = selectionRadiusSource,
+        accentColor = colors.sitp,
     )
 
     SelectionRouteLayers(
@@ -1187,5 +1195,32 @@ private fun UserLocationLayers(
             16f to const(locConfig.coreRadiusAtZoom16),
             18.5f to const(locConfig.coreRadiusAtStreet),
         ),
+    )
+}
+
+/**
+ * Renders the translucent SITP destination walking-radius circle around the selected
+ * destination stop when the user increases the action radius slider.
+ */
+@Composable
+@MaplibreComposable
+private fun SelectionRadiusLayers(
+    source: GeoJsonSource,
+    accentColor: Color,
+) {
+    FillLayer(
+        id = LAYER_SELECTION_RADIUS_FILL,
+        source = source,
+        color = const(accentColor),
+        opacity = const(0.12f),
+    )
+
+    LineLayer(
+        id = LAYER_SELECTION_RADIUS_OUTLINE,
+        source = source,
+        color = const(accentColor),
+        opacity = const(0.72f),
+        width = const(2.dp),
+        dasharray = const(listOf(4f, 3f)),
     )
 }
