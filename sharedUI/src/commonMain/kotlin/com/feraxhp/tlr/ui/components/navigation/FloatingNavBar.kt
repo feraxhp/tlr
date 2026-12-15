@@ -1,0 +1,194 @@
+package com.feraxhp.tlr.ui.components.navigation
+
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.Map
+import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.Map
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.material.icons.Icons
+import androidx.compose.ui.graphics.Color
+import androidx.compose.runtime.Composable
+import androidx.compose.material3.Surface
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+
+import com.feraxhp.ktheme.DynamicTheme
+
+
+private val BarHeight       = 64.dp
+private val PillInnerInset  = 5.dp
+private val DetachedGap     = 10.dp
+private val TabMinWidth     = 96.dp
+private val IconSize        = 22.dp
+private val DetachedIcon    = 24.dp
+private val ShadowElevation = 6.dp
+private val TonalElevation  = 3.dp
+
+enum class FloatingNavTab { Home, Map }
+
+/**
+ * Floating pill navigation bar paired with a detached circular settings action.
+ *
+ * Uses Material Design 3 surface containers so the bar adapts automatically to dynamic
+ * light and dark themes.
+ */
+@Composable
+fun FloatingNavBar(
+    selectedTab: FloatingNavTab,
+    onHomeClick: () -> Unit,
+    onMapClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    onSettingsClick: () -> Unit = {},
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    val containerColor = colorScheme.surfaceContainerHigh.copy(alpha = 0.94f)
+    val borderStroke = BorderStroke(0.75.dp, colorScheme.outlineVariant.copy(alpha = 0.35f))
+
+    Row(
+        modifier = modifier
+            .navigationBarsPadding()
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        horizontalArrangement = Arrangement.spacedBy(DetachedGap),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Surface(
+            modifier = Modifier.height(BarHeight),
+            shape = CircleShape,
+            color = containerColor,
+            tonalElevation = TonalElevation,
+            shadowElevation = ShadowElevation,
+            border = borderStroke,
+        ) {
+            Row(
+                modifier = Modifier.padding(PillInnerInset),
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                FloatingPillTabItem(
+                    label = "Inicio",
+                    selectedIcon = Icons.Rounded.Home,
+                    unselectedIcon = Icons.Outlined.Home,
+                    selected = selectedTab == FloatingNavTab.Home,
+                    onClick = onHomeClick,
+                )
+
+                FloatingPillTabItem(
+                    label = "Mapa",
+                    selectedIcon = Icons.Rounded.Map,
+                    unselectedIcon = Icons.Outlined.Map,
+                    selected = selectedTab == FloatingNavTab.Map,
+                    onClick = onMapClick,
+                )
+            }
+        }
+
+        Surface(
+            onClick = onSettingsClick,
+            modifier = Modifier.size(BarHeight),
+            shape = CircleShape,
+            color = containerColor,
+            tonalElevation = TonalElevation,
+            shadowElevation = ShadowElevation,
+            border = borderStroke,
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = Icons.Outlined.Settings,
+                    contentDescription = "Configuración",
+                    tint = colorScheme.onSurface,
+                    modifier = Modifier.size(DetachedIcon),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun FloatingPillTabItem(
+    label: String,
+    selectedIcon: ImageVector,
+    unselectedIcon: ImageVector,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    val interactionSource = remember { MutableInteractionSource() }
+
+    val capsuleColor by animateColorAsState(
+        targetValue = if (selected) colorScheme.secondaryContainer.copy(alpha = 0.72f) else Color.Transparent,
+        label = "tabCapsuleColor",
+    )
+    val contentColor by animateColorAsState(
+        targetValue = if (selected) colorScheme.primary else colorScheme.onSurface,
+        label = "tabContentColor",
+    )
+
+    Column(
+        modifier = Modifier
+            .height(BarHeight - (PillInnerInset * 2))
+            .widthIn(min = TabMinWidth)
+            .clip(CircleShape)
+            .background(capsuleColor)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = onClick,
+            )
+            .padding(horizontal = 20.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        Icon(
+            imageVector = if (selected) selectedIcon else unselectedIcon,
+            contentDescription = label,
+            tint = contentColor,
+            modifier = Modifier.size(IconSize),
+        )
+        Spacer(Modifier.height(2.dp))
+        Text(
+            text = label,
+            color = contentColor,
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+            maxLines = 1,
+        )
+    }
+}
+
+@Preview(name = "Floating Nav Bar")
+@Composable
+private fun FloatingNavBarPreview() {
+    DynamicTheme {
+        FloatingNavBar(
+            selectedTab = FloatingNavTab.Home,
+            onHomeClick = {},
+            onMapClick = {},
+        )
+    }
+}

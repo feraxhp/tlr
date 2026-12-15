@@ -40,6 +40,7 @@ kotlin {
             implementation(libs.navigation)
             implementation(libs.material.icons.extended)
             implementation(libs.kotlinx.serialization.json)
+            implementation(libs.maplibre.compose)
         }
 
         commonTest.dependencies {
@@ -51,6 +52,7 @@ kotlin {
         androidMain.dependencies {
             implementation(libs.androidx.sqlite.bundled)
             implementation(libs.kotlinx.coroutines.android)
+            runtimeOnly(libs.maplibre.compose.runtime.opengl.android)
         }
 
     }

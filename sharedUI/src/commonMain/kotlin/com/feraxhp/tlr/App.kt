@@ -1,48 +1,116 @@
 package com.feraxhp.tlr
 
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.remember
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.tooling.preview.Preview
-import androidx.compose.ui.unit.dp
-import com.feraxhp.ktheme.DynamicTheme
-import com.feraxhp.tlr.animations.LocalTransitionManager
-import com.feraxhp.tlr.animations.TransitionController
-import com.feraxhp.navigation.Navigator
-import com.feraxhp.tlr.navigation.Screens
-import com.feraxhp.tlr.navigation.Screens.Home
-import com.feraxhp.tlr.navigation.entries.historyEntry
-import com.feraxhp.tlr.navigation.entries.homeEntry
-import com.feraxhp.tlr.ui.components.NfcCard
-import com.feraxhp.tlr.ui.components.transfer.NoTransferCard
-import com.feraxhp.tlr.ui.components.transfer.TransferChip
-import com.feraxhp.tlr.viewModel.LocalReadVM
-import com.feraxhp.tlr.viewModel.ReadVM
-import java.util.Map.entry
-import kotlin.time.Clock
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.ExperimentalTime
+import kotlin.time.Clock
+
+import kotlinx.serialization.json.Json
+
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.layout.Box
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.fadeIn
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.material3.Text
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import androidx.navigation3.runtime.NavBackStack
+import androidx.navigation3.runtime.NavKey
+
+import com.feraxhp.navigation.Navigator
+import com.feraxhp.navigation.push
+import com.feraxhp.ktheme.DynamicTheme
+
+import com.feraxhp.tlr.ui.components.navigation.FloatingNavBar
+import com.feraxhp.tlr.ui.components.navigation.FloatingNavTab
+import com.feraxhp.tlr.ui.components.transfer.NoTransferCard
+import com.feraxhp.tlr.ui.components.transfer.TransferChip
+import com.feraxhp.tlr.navigation.entries.historyEntry
+import com.feraxhp.tlr.navigation.entries.homeEntry
+import com.feraxhp.tlr.navigation.entries.mapEntry
+import com.feraxhp.tlr.ui.components.NfcCard
+import com.feraxhp.tlr.navigation.Screens.Home
+import com.feraxhp.tlr.navigation.Screens
+import com.feraxhp.tlr.viewModel.LocalReadVM
+import com.feraxhp.tlr.viewModel.ReadVM
+
+
+private val BackStackSaver = Saver<NavBackStack<NavKey>, String>(
+    save = { stack ->
+        Json.encodeToString(stack.filterIsInstance<Screens>())
+    },
+    restore = { encoded ->
+        val screens = runCatching { Json.decodeFromString<List<Screens>>(encoded) }
+            .getOrDefault(listOf(Home))
+            .ifEmpty { listOf(Home) }
+        NavBackStack<NavKey>(*screens.toTypedArray())
+    },
+)
 
 @Preview
 @Composable
 fun App(readVM: ReadVM? = null) = DynamicTheme {
+    if (readVM == null) return@DynamicTheme
 
-    if (readVM != null) {
-        CompositionLocalProvider(LocalReadVM provides readVM) {
-            Navigator(start = Home) {
+    val backStack = rememberSaveableNavBackStack(Home)
+    val currentScreen = backStack.lastOrNull()
+    val showFloatingBar = currentScreen == Home
+    val selectedTab = if (currentScreen == Screens.Map) FloatingNavTab.Map else FloatingNavTab.Home
+
+    CompositionLocalProvider(LocalReadVM provides readVM) {
+        Box(modifier = Modifier.fillMaxSize()) {
+            Navigator(backStack = backStack) {
                 homeEntry()
+                mapEntry()
                 historyEntry()
                 entry<Screens.Error> { Text("Are you lost?") }
             }
+
+            AnimatedVisibility(
+                visible = showFloatingBar,
+                enter = slideInVertically(
+                    animationSpec = tween(durationMillis = 280),
+                    initialOffsetY = { it },
+                ) + fadeIn(animationSpec = tween(durationMillis = 220)),
+                exit = slideOutVertically(
+                    animationSpec = tween(durationMillis = 240),
+                    targetOffsetY = { it },
+                ) + fadeOut(animationSpec = tween(durationMillis = 180)),
+                modifier = Modifier.align(Alignment.BottomCenter),
+            ) {
+                FloatingNavBar(
+                    selectedTab = selectedTab,
+                    onHomeClick = {},
+                    onMapClick = {
+                        if (backStack.lastOrNull() != Screens.Map) {
+                            backStack.push(Screens.Map)
+                        }
+                    },
+                )
+            }
         }
+    }
+}
+
+@Composable
+private fun rememberSaveableNavBackStack(start: Screens): NavBackStack<NavKey> {
+    return rememberSaveable(saver = BackStackSaver) {
+        NavBackStack<NavKey>(start)
     }
 }
 

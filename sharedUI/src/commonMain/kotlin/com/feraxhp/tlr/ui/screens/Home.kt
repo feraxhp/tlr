@@ -135,6 +135,7 @@ fun HomeScreen() {
                     modifier = Modifier.fillMaxWidth()
                 )
             }
+            Spacer(Modifier.height(96.dp))
         }
     }
 }
