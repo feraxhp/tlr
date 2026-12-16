@@ -1,0 +1,414 @@
+#!/usr/bin/env python3
+"""
+Compiles an official TransMilenio / SITP static GTFS ZIP into the compact JSON index
+bundled by the app (`sharedUI/src/commonMain/composeResources/files/transit_gtfs_index.json`).
+
+Key guarantees:
+- Picks the primary shape and the FULL-LENGTH trip per route (never a short-turn pull-out).
+- Normalizes stop keys to match ArcGIS (`tm:<stationNumber>` and `sitp:<CENEFA>`).
+- Applies `TM_ALIASES` for GTFS parent_station IDs that differ from ArcGIS `numero_estacion`.
+- Simplifies shapes with iterative Douglas-Peucker (~20 m) and Google Encoded Polyline (1e5).
+"""
+
+from __future__ import annotations
+
+import argparse
+import csv
+import io
+import json
+import os
+import re
+import zipfile
+from collections import Counter, defaultdict
+from pathlib import Path
+
+
+REPO_ROOT   = Path(__file__).resolve().parents[2]
+DEFAULT_OUT = REPO_ROOT / "sharedUI/src/commonMain/composeResources/files/transit_gtfs_index.json"
+
+# Official Bogota TransMilenio / SITP destination zone colors (matching TransitZoneColors.kt)
+ZONE_COLORS = {
+    "A": "#0068B3",
+    "B": "#67B42F",
+    "C": "#F3B71B",
+    "D": "#7455A2",
+    "E": "#7A5230",
+    "F": "#E31E24",
+    "G": "#38B2E6",
+    "H": "#F18721",
+    "J": "#E45292",
+    "K": "#C9AE74",
+    "L": "#00A99D",
+    "M": "#8D2C87",
+}
+
+# GTFS parent_station IDs whose numeric code diverges from ArcGIS `numero_estacion`
+TM_ALIASES = {
+    "90004": "9000",  # Portal Usme
+    "90008": "9005",  # Danubio
+    "90009": "5010",  # Tibanica - Primavera
+    "90010": "5009",  # Los Laureles
+    "90011": "5008",  # Islandia
+}
+
+VERSION_RE = re.compile(r"(\d{4}[-_]?\d{2}[-_]?\d{2})")
+
+
+def norm_tm_id(raw: str) -> str:
+    cleaned = raw.strip().lstrip("0") or "0"
+    return TM_ALIASES.get(cleaned, cleaned)
+
+
+def resolve_route_color(short_name: str, agency_id: int, raw_gtfs_color: str) -> str:
+    del raw_gtfs_color  # Upstream GTFS route_color is generic red/blue; zone prefix is authoritative.
+    code = short_name.strip().upper()
+    if agency_id == 2 or re.match(r"^\d+-\d+[A-Z]?$", code):
+        return "#43A047"  # Alimentador green
+    if agency_id == 7:
+        return "#00ACC1"  # TransMiCable cyan
+    # Official destination zone letter prefix (e.g., B12, G47, K86, A606, H605, L519, C917)
+    if len(code) >= 2 and code[0] in ZONE_COLORS and (code[1].isdigit() or code[1] == "-"):
+        return ZONE_COLORS[code[0]]
+    # Two-letter bidirectional prefixes like "HA605" -> destination letter is second char
+    if len(code) >= 3 and code[0] in ZONE_COLORS and code[1] in ZONE_COLORS and code[2].isdigit():
+        return ZONE_COLORS[code[1]]
+    if agency_id in (1, 6):
+        return "#D32F2F"  # Ruta Facil (1..8) / Dual official TM red
+    if agency_id == 4:
+        return "#F57C00"  # Complementario orange
+    if agency_id == 5:
+        return "#8E24AA"  # Especial purple
+    return "#1976D2"      # SITP zonal blue
+
+
+def extract_wagon_hint(stop_name: str) -> str:
+    # Examples: "Calle 40 S. C - 2 ó 5" -> "C - 2 ó 5", "Portal Norte T5A" -> "T5A"
+    match = re.search(r"\b([A-Z]\s*-\s*[0-9][^,;]*)$", stop_name.strip())
+    if match:
+        return re.sub(r"\s+", " ", match.group(1)).strip()
+    match = re.search(r"\b(Vag[oó]n\s*[A-Z0-9]+|T\d+[A-Z]?|P\d+[A-Z]?)\b", stop_name, re.I)
+    if match:
+        return match.group(1).strip()
+    return ""
+
+
+def dp_simplify(pts: list[tuple[float, float]], eps: float) -> list[tuple[float, float]]:
+    if len(pts) <= 2:
+        return pts
+
+    keep  = [False] * len(pts)
+    keep[0]  = True
+    keep[-1] = True
+    stack = [(0, len(pts) - 1)]
+    eps2  = eps * eps
+
+    while stack:
+        a, b = stack.pop()
+        if b - a <= 1:
+            continue
+        x1, y1 = pts[a]
+        x2, y2 = pts[b]
+        dx     = x2 - x1
+        dy     = y2 - y1
+        denom  = (dx * dx) + (dy * dy)
+        max_d2 = -1.0
+        idx    = -1
+
+        for i in range(a + 1, b):
+            px, py = pts[i]
+            if denom == 0.0:
+                d2 = ((px - x1) ** 2) + ((py - y1) ** 2)
+            else:
+                t  = (((px - x1) * dx) + ((py - y1) * dy)) / denom
+                t  = 0.0 if t < 0.0 else (1.0 if t > 1.0 else t)
+                qx = x1 + (t * dx)
+                qy = y1 + (t * dy)
+                d2 = ((px - qx) ** 2) + ((py - qy) ** 2)
+            if d2 > max_d2:
+                max_d2 = d2
+                idx    = i
+
+        if max_d2 > eps2 and idx != -1:
+            keep[idx] = True
+            stack.append((a, idx))
+            stack.append((idx, b))
+
+    return [p for p, k in zip(pts, keep) if k]
+
+
+def encode_polyline(pts: list[tuple[float, float]]) -> str:
+    """Encodes (lat, lon) pairs using Google Encoded Polyline Algorithm (precision 1e5, ~1.1 m)."""
+    out      = []
+    prev_lat = 0
+    prev_lon = 0
+
+    for lat, lon in pts:
+        ilat = int(round(lat * 1e5))
+        ilon = int(round(lon * 1e5))
+        for diff in (ilat - prev_lat, ilon - prev_lon):
+            v = ~(diff << 1) if diff < 0 else (diff << 1)
+            while v >= 0x20:
+                out.append(chr((0x20 | (v & 0x1F)) + 63))
+                v >>= 5
+            out.append(chr(v + 63))
+        prev_lat = ilat
+        prev_lon = ilon
+
+    return "".join(out)
+
+
+def detect_version(gtfs_zip_path: Path, z: zipfile.ZipFile, override: str | None) -> str:
+    if override:
+        return override.strip()
+    match = VERSION_RE.search(gtfs_zip_path.name)
+    if match:
+        return match.group(1).replace("-", "").replace("_", "")
+    if "feed_info.txt" in z.namelist():
+        with io.TextIOWrapper(z.open("feed_info.txt"), encoding="utf-8-sig") as f:
+            row = next(csv.DictReader(f), None)
+            if row:
+                return (row.get("feed_start_date") or row.get("feed_version") or "unknown").strip()
+    return "unknown"
+
+
+def build_index(
+    gtfs_zip_path: Path,
+    out_json_path: Path,
+    version_override: str | None = None,
+    simplify_eps: float = 0.00018,
+) -> None:
+    with zipfile.ZipFile(gtfs_zip_path) as z:
+        version = detect_version(gtfs_zip_path, z, version_override)
+
+        # 1. Load stops.txt and map every GTFS stop_id -> (canonical_key, wagon_hint)
+        stop_to_canonical: dict[str, tuple[str, str]] = {}
+        with io.TextIOWrapper(z.open("stops.txt"), encoding="utf-8-sig") as f:
+            rows = list(csv.DictReader(f))
+
+        for s in rows:
+            sid = s["stop_id"].strip()
+            ps  = s["parent_station"].strip()
+            sc  = s["stop_code"].strip()
+            sn  = s["stop_name"].strip()
+            if s["location_type"] == "1":
+                stop_to_canonical[sid] = (f"tm:{norm_tm_id(sid)}", "")
+            elif ps:
+                wagon = extract_wagon_hint(sn)
+                stop_to_canonical[sid] = (f"tm:{norm_tm_id(ps)}", wagon)
+            elif sc:
+                cenefa = sc[:-3] if sc.endswith("_TM") else sc
+                stop_to_canonical[sid] = (f"sitp:{cenefa.upper()}", "")
+
+        # 2. Load routes.txt
+        routes: dict[str, dict] = {}
+        with io.TextIOWrapper(z.open("routes.txt"), encoding="utf-8-sig") as f:
+            for r in csv.DictReader(f):
+                rid    = r["route_id"].strip()
+                aid    = int(r["agency_id"].strip() or "0")
+                short  = r["route_short_name"].strip()
+                long_n = re.sub(r"\s+", " ", r["route_long_name"].strip())
+                routes[rid] = {
+                    "id": rid,
+                    "s": short,
+                    "n": long_n,
+                    "a": aid,
+                    "c": resolve_route_color(short, aid, r.get("route_color", "")),
+                }
+
+        # 3. Load trips.txt and select the primary shape + FULL-LENGTH trip per route
+        route_shape_counts: dict[str, Counter] = defaultdict(Counter)
+        trip_to_route_shape: dict[str, tuple[str, str]] = {}
+        with io.TextIOWrapper(z.open("trips.txt"), encoding="utf-8-sig") as f:
+            for t in csv.DictReader(f):
+                rid = t["route_id"].strip()
+                if rid not in routes:
+                    continue
+                shid = t["shape_id"].strip()
+                tid  = t["trip_id"].strip()
+                route_shape_counts[rid][shid] += 1
+                trip_to_route_shape[tid] = (rid, shid)
+
+        best_shape_by_route = {
+            rid: counts.most_common(1)[0][0]
+            for rid, counts in route_shape_counts.items()
+        }
+
+        # Pass 1 over stop_times.txt: count stops for trips on each route's primary shape
+        trip_stop_counts: Counter = Counter()
+        with io.TextIOWrapper(z.open("stop_times.txt"), encoding="utf-8-sig") as f:
+            header  = f.readline().strip().split(",")
+            tid_idx = header.index("trip_id")
+            for line in f:
+                parts = line.split(",")
+                tid   = parts[tid_idx]
+                meta  = trip_to_route_shape.get(tid)
+                if meta is not None and meta[1] == best_shape_by_route.get(meta[0]):
+                    trip_stop_counts[tid] += 1
+
+        # Pick the longest valid trip per route (avoiding short-turn pull-out trips)
+        route_len_freq: dict[str, Counter] = defaultdict(Counter)
+        route_best_trip_by_len: dict[tuple[str, int], str] = {}
+        for tid, (rid, shid) in trip_to_route_shape.items():
+            if shid != best_shape_by_route.get(rid):
+                continue
+            sc = trip_stop_counts.get(tid, 0)
+            if sc <= 0:
+                continue
+            route_len_freq[rid][sc] += 1
+            if (rid, sc) not in route_best_trip_by_len:
+                route_best_trip_by_len[(rid, sc)] = tid
+
+        chosen_trip_to_route: dict[str, str] = {}
+        route_to_shape: dict[str, str] = {}
+        needed_shapes: set[str] = set()
+        for rid, len_counts in route_len_freq.items():
+            best_len   = max(len_counts.keys())
+            tid        = route_best_trip_by_len[(rid, best_len)]
+            best_shape = best_shape_by_route[rid]
+            chosen_trip_to_route[tid] = rid
+            route_to_shape[rid]       = best_shape
+            if best_shape:
+                needed_shapes.add(best_shape)
+
+        print(
+            f"Version={version} | Routes={len(routes)} | "
+            f"Chosen trips={len(chosen_trip_to_route)} | Shapes={len(needed_shapes)}",
+        )
+
+        # 4. Pass 2 over stop_times.txt: extract stop sequence only for chosen trips
+        route_stop_seq: dict[str, list[tuple[int, str]]] = defaultdict(list)
+        with io.TextIOWrapper(z.open("stop_times.txt"), encoding="utf-8-sig") as f:
+            header  = f.readline().strip().split(",")
+            tid_idx = header.index("trip_id")
+            sid_idx = header.index("stop_id")
+            seq_idx = header.index("stop_sequence")
+            for line in f:
+                parts = line.split(",")
+                tid   = parts[tid_idx]
+                rid   = chosen_trip_to_route.get(tid)
+                if rid is not None:
+                    route_stop_seq[rid].append((int(parts[seq_idx]), parts[sid_idx]))
+
+        # 5. Stream shapes.txt only for needed shapes
+        shape_pts: dict[str, list[tuple[int, float, float]]] = defaultdict(list)
+        with io.TextIOWrapper(z.open("shapes.txt"), encoding="utf-8-sig") as f:
+            for row in csv.DictReader(f):
+                shid = row["shape_id"].strip()
+                if shid in needed_shapes:
+                    shape_pts[shid].append((
+                        int(row["shape_pt_sequence"]),
+                        float(row["shape_pt_lat"]),
+                        float(row["shape_pt_lon"]),
+                    ))
+
+        # 6. Assemble compact JSON payload
+        out_routes       = []
+        total_stops_refs = 0
+        total_poly_chars = 0
+        agency_counts    = Counter()
+
+        for rid, rinfo in sorted(routes.items(), key=lambda kv: (kv[1]["a"], kv[1]["s"], kv[0])):
+            seq = route_stop_seq.get(rid)
+            if not seq:
+                continue
+            seq.sort(key=lambda x: x[0])
+
+            stops_out = []
+            seen_prev = None
+            for _, sid in seq:
+                mapped = stop_to_canonical.get(sid)
+                if not mapped:
+                    continue
+                key, wagon = mapped
+                if key == seen_prev:
+                    continue
+                seen_prev = key
+                stops_out.append(f"{key}|{wagon}" if wagon else key)
+            if not stops_out:
+                continue
+
+            shid    = route_to_shape.get(rid, "")
+            raw_pts = shape_pts.get(shid, [])
+            poly    = ""
+            if raw_pts:
+                raw_pts.sort(key=lambda x: x[0])
+                pts  = [(lat, lon) for _, lat, lon in raw_pts]
+                simp = dp_simplify(pts, simplify_eps)
+                poly = encode_polyline(simp)
+
+            r_entry = {
+                "id": rinfo["id"],
+                "s": rinfo["s"],
+                "n": rinfo["n"],
+                "a": rinfo["a"],
+                "c": rinfo["c"],
+                "p": stops_out,
+            }
+            if poly:
+                r_entry["g"] = poly
+
+            out_routes.append(r_entry)
+            total_stops_refs += len(stops_out)
+            total_poly_chars += len(poly)
+            agency_counts[rinfo["a"]] += 1
+
+    out_json_path.parent.mkdir(parents=True, exist_ok=True)
+    payload = {
+        "version": version,
+        "routes": out_routes,
+    }
+    with out_json_path.open("w", encoding="utf-8") as fp:
+        json.dump(payload, fp, ensure_ascii=False, separators=(",", ":"))
+
+    size_kb = os.path.getsize(out_json_path) / 1024.0
+    print(f"Wrote {out_json_path} ({size_kb:.1f} KB)")
+    print(
+        f"Total routes={len(out_routes)} | By agency={dict(sorted(agency_counts.items()))} | "
+        f"Stop refs={total_stops_refs:,} | Polyline chars={total_poly_chars:,}",
+    )
+
+
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        description="Build transit_gtfs_index.json from an official TransMilenio GTFS ZIP.",
+    )
+    parser.add_argument(
+        "--gtfs",
+        type=Path,
+        required=True,
+        help="Path to the official TransMilenio GTFS ZIP file.",
+    )
+    parser.add_argument(
+        "--out",
+        type=Path,
+        default=DEFAULT_OUT,
+        help=f"Output JSON path (default: {DEFAULT_OUT}).",
+    )
+    parser.add_argument(
+        "--version",
+        type=str,
+        default=None,
+        help="Explicit version string (auto-detected from ZIP filename or feed_info.txt by default).",
+    )
+    parser.add_argument(
+        "--eps",
+        type=float,
+        default=0.00018,
+        help="Douglas-Peucker simplification epsilon in degrees (default: 0.00018 ~= 20 m in Bogota).",
+    )
+    return parser.parse_args()
+
+
+def main() -> int:
+    args = parse_args()
+    build_index(
+        gtfs_zip_path=args.gtfs,
+        out_json_path=args.out,
+        version_override=args.version,
+        simplify_eps=args.eps,
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
