@@ -85,7 +85,7 @@ fun HomeScreen() {
                     ) {
                         Icon(
                             imageVector = Icons.Default.History,
-                            contentDescription = "History"
+                            contentDescription = "Historial"
                         )
                     }
                     Spacer(Modifier.width(8.dp))

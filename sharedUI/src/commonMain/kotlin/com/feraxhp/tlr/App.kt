@@ -86,7 +86,7 @@ fun App(
                 homeEntry()
                 mapEntry()
                 historyEntry()
-                entry<Screens.Error> { Text("Are you lost?") }
+                entry<Screens.Error> { Text("¿Te perdiste?") }
             }
 
             AnimatedVisibility(

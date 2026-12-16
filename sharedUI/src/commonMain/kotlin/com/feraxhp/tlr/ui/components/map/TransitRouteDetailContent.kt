@@ -58,9 +58,12 @@ internal fun RouteDetailHeader(
             .fillMaxWidth()
             .padding(start = 6.dp, end = 6.dp, bottom = 6.dp),
     ) {
-        IconButton(
-            onClick = onBack,
-            modifier = Modifier.size(36.dp),
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .size(40.dp)
+                .clip(CircleShape)
+                .clickable(onClick = onBack),
         ) {
             Icon(
                 imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
@@ -91,9 +94,12 @@ internal fun RouteDetailHeader(
             )
         }
 
-        IconButton(
-            onClick = onDismissSheet,
-            modifier = Modifier.size(36.dp),
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .size(40.dp)
+                .clip(CircleShape)
+                .clickable(onClick = onDismissSheet),
         ) {
             Icon(
                 imageVector = Icons.Rounded.KeyboardArrowDown,

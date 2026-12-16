@@ -43,7 +43,6 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
@@ -129,8 +128,8 @@ fun LiveFeedFreshnessPill(
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                modifier = Modifier.padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.padding(start = 12.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
             ) {
                 if (feedState.isLoading || feedState.isRefreshing) {
                     CircularProgressIndicator(
@@ -147,8 +146,6 @@ fun LiveFeedFreshnessPill(
                     )
                 }
 
-                Spacer(modifier = Modifier.width(2.dp))
-
                 Text(
                     text = statusText,
                     style = MaterialTheme.typography.labelMedium,
@@ -163,7 +160,7 @@ fun LiveFeedFreshnessPill(
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
-                        .size(28.dp)
+                        .size(32.dp)
                         .clip(CircleShape)
                         .background(
                             if (feedState.isPaused) {
@@ -198,8 +195,9 @@ fun LiveFeedFreshnessPill(
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
-                        .size(28.dp)
+                        .size(32.dp)
                         .clip(CircleShape)
+                        .background(colorScheme.surfaceContainerHighest)
                         .clickable(onClick = onRefreshClick),
                 ) {
                     Icon(
@@ -238,9 +236,12 @@ internal fun LiveBusDetailHeader(
             .fillMaxWidth()
             .padding(start = 6.dp, end = 6.dp, bottom = 6.dp),
     ) {
-        IconButton(
-            onClick = onBack,
-            modifier = Modifier.size(36.dp),
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .size(40.dp)
+                .clip(CircleShape)
+                .clickable(onClick = onBack),
         ) {
             Icon(
                 imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
@@ -271,9 +272,12 @@ internal fun LiveBusDetailHeader(
             )
         }
 
-        IconButton(
-            onClick = onDismissSheet,
-            modifier = Modifier.size(36.dp),
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .size(40.dp)
+                .clip(CircleShape)
+                .clickable(onClick = onDismissSheet),
         ) {
             Icon(
                 imageVector = Icons.Rounded.KeyboardArrowDown,
@@ -354,8 +358,13 @@ internal fun LiveBusDetailBody(
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
                             )
+                            val routeMeta = if (bus.route.longName.isNotBlank()) {
+                                "Ruta ${bus.route.shortName} · ${bus.route.agency.label}"
+                            } else {
+                                bus.route.agency.label
+                            }
                             Text(
-                                text = "${bus.route.agency.label} · ${bus.livery.displayName}",
+                                text = routeMeta,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = colorScheme.onSurfaceVariant,
                                 maxLines = 1,
@@ -488,7 +497,96 @@ internal fun LiveBusDetailBody(
             }
         }
 
-        // 4. Technical metadata rows (móvil, placa, rumbo).
+        // 4. Compact quick actions row visible without scrolling: Follow, Center, and View Route.
+        item(key = "bus_actions_section") {
+            val buttonPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)
+
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                if (isFollowed) {
+                    Button(
+                        onClick = { onToggleFollow(bus) },
+                        contentPadding = buttonPadding,
+                        modifier = Modifier.weight(1.15f),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.GpsFixed,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(modifier = Modifier.width(5.dp))
+                        Text(
+                            text = "Siguiendo",
+                            style = MaterialTheme.typography.labelMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                } else {
+                    FilledTonalButton(
+                        onClick = { onToggleFollow(bus) },
+                        contentPadding = buttonPadding,
+                        modifier = Modifier.weight(1.15f),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.MyLocation,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(modifier = Modifier.width(5.dp))
+                        Text(
+                            text = "Seguir",
+                            style = MaterialTheme.typography.labelMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+
+                FilledTonalButton(
+                    onClick = { onCenterBus(bus) },
+                    contentPadding = buttonPadding,
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.CenterFocusStrong,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(modifier = Modifier.width(5.dp))
+                    Text(
+                        text = "Centrar",
+                        style = MaterialTheme.typography.labelMedium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+
+                OutlinedButton(
+                    onClick = { onOpenRoute(bus.route.id) },
+                    contentPadding = buttonPadding,
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Route,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(modifier = Modifier.width(5.dp))
+                    Text(
+                        text = "Ver ruta",
+                        style = MaterialTheme.typography.labelMedium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+
+        // 5. Secondary technical metadata rows (móvil, placa, rumbo).
         item(key = "bus_tech_specs_card") {
             Surface(
                 shape = RoundedCornerShape(16.dp),
@@ -516,86 +614,6 @@ internal fun LiveBusDetailBody(
                         label = "Rumbo",
                         value = "${bus.bearingDegrees.roundToInt()}° (${formatCardinalHeading(bus.bearingDegrees)})",
                     )
-                }
-            }
-        }
-
-        // 5. Quick actions: Follow Bus toggle + center map / inspect full route.
-        item(key = "bus_actions_section") {
-            Column(
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                if (isFollowed) {
-                    Button(
-                        onClick = { onToggleFollow(bus) },
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.GpsFixed,
-                            contentDescription = null,
-                            modifier = Modifier.size(17.dp),
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = "Siguiendo este bus · Soltar",
-                            style = MaterialTheme.typography.labelLarge,
-                        )
-                    }
-                } else {
-                    FilledTonalButton(
-                        onClick = { onToggleFollow(bus) },
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.MyLocation,
-                            contentDescription = null,
-                            modifier = Modifier.size(17.dp),
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = "Seguir este bus",
-                            style = MaterialTheme.typography.labelLarge,
-                        )
-                    }
-                }
-
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    FilledTonalButton(
-                        onClick = { onCenterBus(bus) },
-                        modifier = Modifier.weight(1f),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.CenterFocusStrong,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp),
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = "Centrar",
-                            style = MaterialTheme.typography.labelLarge,
-                        )
-                    }
-
-                    OutlinedButton(
-                        onClick = { onOpenRoute(bus.route.id) },
-                        modifier = Modifier.weight(1f),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Route,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp),
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = "Ver ruta",
-                            style = MaterialTheme.typography.labelLarge,
-                        )
-                    }
                 }
             }
         }

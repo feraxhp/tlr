@@ -146,7 +146,7 @@ class TransitRepository(
                 (dao.countTmStations() > 0) || (dao.countSitpStops() > 0)
             }.getOrDefault(false)
             _syncState.value = TransitSyncState.Error(
-                message = error.message ?: "Sync failed",
+                message = error.message ?: "Error al sincronizar",
                 hasCachedData = hasCache,
             )
         }

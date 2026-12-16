@@ -98,7 +98,7 @@ fun ShowBalanceCard(balance: Balance, modifier: Modifier = Modifier) {
                 ) {
                     Icon(
                         imageVector = Icons.Default.AccountBalanceWallet,
-                        contentDescription = "Card Icon",
+                        contentDescription = "Copiar número de tarjeta",
                         tint = MaterialTheme.colorScheme.onPrimary,
                         modifier = Modifier.size(24.dp)
                             .clickable(enabled = true) {

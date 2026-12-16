@@ -178,25 +178,27 @@ fun TransitLayers(
     showSitpZones: Boolean = false,
     showTrunkLines: Boolean = true,
     showSitpStops: Boolean = true,
+    loadDetailedStations: Boolean = true,
+    loadSitpStops: Boolean = true,
     userLocationGeoJson: String = EMPTY_GEOJSON,
     selectionBundle: SelectionGeoJsonBundle = SelectionGeoJsonBundle(),
     selectedTmStationKeys: Set<String> = emptySet(),
     transferTmStationKeys: Set<String> = emptySet(),
 ) {
-    val sitpZonesSource       = rememberGeoJsonSource(data = GeoJsonData.JsonString(bundle.sitpZonesJson))
-    val sitpZoneLabelsSource  = rememberGeoJsonSource(data = GeoJsonData.JsonString(bundle.sitpZoneLabelsJson))
-    val tmTrunkLinesSource    = rememberGeoJsonSource(data = GeoJsonData.JsonString(bundle.tmTrunkLinesJson))
+    val sitpZonesSource       = rememberGeoJsonSource(data = GeoJsonData.JsonString(if (showSitpZones) bundle.sitpZonesJson else EMPTY_GEOJSON))
+    val sitpZoneLabelsSource  = rememberGeoJsonSource(data = GeoJsonData.JsonString(if (showSitpZones) bundle.sitpZoneLabelsJson else EMPTY_GEOJSON))
+    val tmTrunkLinesSource    = rememberGeoJsonSource(data = GeoJsonData.JsonString(if (showTrunkLines) bundle.tmTrunkLinesJson else EMPTY_GEOJSON))
     val selectionRadiusSource = rememberGeoJsonSource(data = GeoJsonData.JsonString(selectionBundle.radiusJson))
     val selectionWalkSource   = rememberGeoJsonSource(data = GeoJsonData.JsonString(selectionBundle.walkJson))
     val selectionRoutesSource = rememberGeoJsonSource(data = GeoJsonData.JsonString(selectionBundle.routesJson))
     val selectionStopsSource  = rememberGeoJsonSource(data = GeoJsonData.JsonString(selectionBundle.stopsJson))
     val selectionPinsSource   = rememberGeoJsonSource(data = GeoJsonData.JsonString(selectionBundle.pinsJson))
-    val sitpSource            = rememberGeoJsonSource(data = GeoJsonData.JsonString(bundle.sitpStopsJson))
+    val sitpSource            = rememberGeoJsonSource(data = GeoJsonData.JsonString(if (showSitpStops && loadSitpStops) bundle.sitpStopsJson else EMPTY_GEOJSON))
     val tmOverviewSource      = rememberGeoJsonSource(data = GeoJsonData.JsonString(bundle.tmOverviewJson))
-    val tmGeometrySource      = rememberGeoJsonSource(data = GeoJsonData.JsonString(bundle.tmGeometryJson))
-    val tmWagonLabelsSource   = rememberGeoJsonSource(data = GeoJsonData.JsonString(bundle.tmWagonLabelsJson))
-    val tmZoneBadgesSource    = rememberGeoJsonSource(data = GeoJsonData.JsonString(bundle.tmZoneBadgesJson))
-    val tmAmenitiesSource     = rememberGeoJsonSource(data = GeoJsonData.JsonString(bundle.tmAmenitiesJson))
+    val tmGeometrySource      = rememberGeoJsonSource(data = GeoJsonData.JsonString(if (loadDetailedStations) bundle.tmGeometryJson else EMPTY_GEOJSON))
+    val tmWagonLabelsSource   = rememberGeoJsonSource(data = GeoJsonData.JsonString(if (loadDetailedStations) bundle.tmWagonLabelsJson else EMPTY_GEOJSON))
+    val tmZoneBadgesSource    = rememberGeoJsonSource(data = GeoJsonData.JsonString(if (loadDetailedStations) bundle.tmZoneBadgesJson else EMPTY_GEOJSON))
+    val tmAmenitiesSource     = rememberGeoJsonSource(data = GeoJsonData.JsonString(if (loadDetailedStations) bundle.tmAmenitiesJson else EMPTY_GEOJSON))
     val userLocationSource    = rememberGeoJsonSource(data = GeoJsonData.JsonString(userLocationGeoJson))
 
     SitpZonesOverlayLayers(
@@ -234,7 +236,7 @@ fun TransitLayers(
 
     SitpStopsLayer(
         source = sitpSource,
-        visible = showSitpStops,
+        visible = showSitpStops && loadSitpStops,
         sitpColor = colors.sitp,
         strokeColor = colors.dotHalo,
     )
@@ -270,12 +272,14 @@ fun TransitLayers(
         strokeColor = colors.dotHalo,
     )
 
-    TransMilenioAmenityLayers(
-        source = tmAmenitiesSource,
-        badgeColor = colors.amenityBadge,
-        badgeStrokeColor = colors.amenityBadgeStroke,
-        iconColor = colors.amenityIcon,
-    )
+    if (loadDetailedStations) {
+        TransMilenioAmenityLayers(
+            source = tmAmenitiesSource,
+            badgeColor = colors.amenityBadge,
+            badgeStrokeColor = colors.amenityBadgeStroke,
+            iconColor = colors.amenityIcon,
+        )
+    }
 
     UserLocationLayers(
         source = userLocationSource,

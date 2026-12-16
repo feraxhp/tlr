@@ -93,7 +93,7 @@ fun HistoryScreen() {
                 navigationIcon = {
                     Icon (
                         imageVector = Icons.AutoMirrored.Default.ArrowBack,
-                        contentDescription = "Back to home",
+                        contentDescription = "Volver al inicio",
                         modifier = Modifier
                             .clickable(
                                 interactionSource = MutableInteractionSource(),
@@ -112,7 +112,7 @@ fun HistoryScreen() {
                         label = { Text("Pasaje") },
                         leadingIcon = {
                             Icon(
-                                contentDescription = "fitrar pasajes",
+                                contentDescription = "Filtrar pasajes",
                                 imageVector = if ( filter == "Bus Travel" ) Icons.Default.Check else Icons.Default.DirectionsBusFilled,
                                 modifier = Modifier.size(12.dp)
                             )
@@ -125,7 +125,7 @@ fun HistoryScreen() {
                         label = { Text("Recarga") },
                         leadingIcon = {
                             Icon(
-                                contentDescription = "filtrar recargas",
+                                contentDescription = "Filtrar recargas",
                                 imageVector = if ( filter == "Card Reload" ) Icons.Default.Check else Icons.Default.CreditCard,
                                 modifier = Modifier.size(12.dp)
                             )
@@ -151,7 +151,7 @@ fun HistoryScreen() {
                         label = { Text(cards[index].takeLast(4)) },
                         leadingIcon = {
                             Icon(
-                                contentDescription = "selected ${cards[index]}",
+                                contentDescription = "Tarjeta terminada en ${cards[index].takeLast(4)}",
                                 imageVector = if ( index == selectedBalance ) Icons.Default.Check else Icons.Default.CreditCard,
                                 modifier = Modifier.size(12.dp)
                             )

@@ -1,5 +1,6 @@
 package com.feraxhp.tlr.viewModel
 
+import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -9,9 +10,11 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
 
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.Immutable
@@ -45,6 +48,7 @@ import com.feraxhp.tlr.transit.PointSearchRole
 import com.feraxhp.tlr.transit.TransitGeoJson
 import com.feraxhp.tlr.transit.distanceMeters
 import com.feraxhp.tlr.map.location.UserLocation
+import com.feraxhp.tlr.map.preloadMapRuntime
 import com.feraxhp.tlr.transit.SelectedStop
 import com.feraxhp.tlr.transit.TransitRoute
 import com.feraxhp.tlr.transit.PointAnchor
@@ -137,7 +141,7 @@ class MapVM(
         .flowOn(Dispatchers.Default)
         .stateIn(
             scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(5_000),
+            started = SharingStarted.Lazily,
             initialValue = emptyList(),
         )
 
@@ -155,7 +159,7 @@ class MapVM(
         .flowOn(Dispatchers.Default)
         .stateIn(
             scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(5_000),
+            started = SharingStarted.Lazily,
             initialValue = TransitStopDirectory.Empty,
         )
 
@@ -177,7 +181,7 @@ class MapVM(
         .flowOn(Dispatchers.Default)
         .stateIn(
             scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(5_000),
+            started = SharingStarted.Lazily,
             initialValue = TransitGeoJsonBundle(),
         )
 
@@ -383,6 +387,17 @@ class MapVM(
                 .onFailure { err ->
                     Logger.withTag("MapVM").e(err) { "Failed to load bundled GTFS route index" }
                 }
+        }
+        // Pre-warm native map library & static transit GeoJSON off the main thread after cold start
+        // so opening MapScreen hits an already-loaded runtime & bundle without blocking initial frames.
+        viewModelScope.launch(Dispatchers.IO) {
+            delay(250.milliseconds)
+            preloadMapRuntime()
+        }
+        viewModelScope.launch(Dispatchers.Default) {
+            delay(350.milliseconds)
+            stopDirectory.first { it != TransitStopDirectory.Empty }
+            geoJsonBundle.first { it != TransitGeoJsonBundle() }
         }
     }
 

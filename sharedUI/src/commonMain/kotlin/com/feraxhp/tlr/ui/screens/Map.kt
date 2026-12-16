@@ -5,6 +5,7 @@ import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
 
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -40,15 +41,20 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.fadeIn
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.clickable
 import androidx.compose.material3.Text
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.material.icons.Icons
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
@@ -119,6 +125,8 @@ private const val STOP_FOCUS_DEG      = 0.0014 // ~155m radius (~zoom 16.0)
 private const val USER_FOCUS_DEG      = 0.0018 // ~200m radius (~zoom 15.7)
 private const val MIN_POINT_FIT_DEG   = 0.0005
 private const val BASE_FOCUS_ZOOM     = 15.4
+private const val PITCH_3D_THRESHOLD  = 10.0
+private const val PITCH_3D_ANGLE      = 52.0
 private const val EMPTY_GEOJSON       = """{"type":"FeatureCollection","features":[]}"""
 
 /**
@@ -188,14 +196,31 @@ fun MapScreen(
     var askedLocationOnEnter      by rememberSaveable { mutableStateOf(false) }
     var pendingCenterOnUser       by remember { mutableStateOf(false) }
     var needsRouteRecenter        by remember { mutableStateOf(false) }
+    var isMapReadyToMount         by remember { mutableStateOf(false) }
+    var detailLayersStage         by remember { mutableIntStateOf(0) }
 
     val isTmOnlyMode        by rememberUpdatedState(selectionState.isTmOnlyMode)
     val isPointSearchActive by rememberUpdatedState(selectionState.pointSearch.isActive)
     val activePickingRole   by rememberUpdatedState(selectionState.pointSearch.activePickingRole)
 
-    // Prompt gently once when opening the map if location permission hasn't been granted yet.
+    // Let the navigation transition paint its initial chrome frames before initializing native
+    // MapLibre GL, then progressively feed close-zoom detail GeoJSON layers so initial zoom
+    // stays fluid without blocking the main thread on 7,400+ invisible SITP stops.
     LaunchedEffect(Unit) {
+        withFrameNanos {}
+        withFrameNanos {}
+        isMapReadyToMount = true
+        delay(180.milliseconds)
+        detailLayersStage = 1
+        delay(220.milliseconds)
+        detailLayersStage = 2
+    }
+
+    // Prompt gently once when opening the map after initial render settles.
+    LaunchedEffect(isMapReadyToMount) {
+        if (!isMapReadyToMount) return@LaunchedEffect
         if (!askedLocationOnEnter && !locationController.hasPermission) {
+            delay(350.milliseconds)
             askedLocationOnEnter = true
             locationController.requestPermission()
         }
@@ -269,6 +294,10 @@ fun MapScreen(
         }
     }
 
+    val shouldLoadDetailedStations = (detailLayersStage >= 1) || selectionState.hasSelection
+    val shouldLoadSitpStops        = (detailLayersStage >= 2) || selectionState.hasSelection
+    val shouldMountLiveBusLayers   = liveBusState.isTrackingActive || liveBusState.buses.isNotEmpty()
+
     val mapState = rememberMapState(
         baseStyle = baseStyle,
         initialCameraPosition = BogotaMapConfig.initialCameraPosition,
@@ -280,18 +309,22 @@ fun MapScreen(
             showSitpZones = showSitpZones,
             showTrunkLines = showTrunkLines,
             showSitpStops = !selectionState.isTmOnlyMode,
+            loadDetailedStations = shouldLoadDetailedStations,
+            loadSitpStops = shouldLoadSitpStops,
             userLocationGeoJson = userLocationGeoJson,
             selectionBundle = selectionGeoJson,
             selectedTmStationKeys = selectionState.selectedTmStationKeys,
             transferTmStationKeys = selectionState.transferTmStationKeys,
         )
 
-        LiveBusLayers(
-            bundle = liveBusGeoJson,
-            dotHaloColor = transitColors.dotHalo,
-            labelTextColor = colorScheme.onSurface,
-            selectedHaloColor = colorScheme.primary,
-        )
+        if (shouldMountLiveBusLayers) {
+            LiveBusLayers(
+                bundle = liveBusGeoJson,
+                dotHaloColor = transitColors.dotHalo,
+                labelTextColor = colorScheme.onSurface,
+                selectedHaloColor = colorScheme.primary,
+            )
+        }
     }
 
     val cameraFitAnimation = remember {
@@ -404,6 +437,8 @@ fun MapScreen(
                 mapState.animateCameraToBounds(
                     boundingBox = targetBox,
                     fit = CameraFit(
+                        bearing = mapState.cameraPosition.bearing,
+                        pitch = mapState.cameraPosition.pitch,
                         cameraPadding = DpPadding.Zero,
                         fitPadding = DpPadding(
                             left = 44.dp,
@@ -433,6 +468,8 @@ fun MapScreen(
                     hasSelection = selectionState.hasSelection,
                 )
                 val fit = CameraFit(
+                    bearing = mapState.cameraPosition.bearing,
+                    pitch = mapState.cameraPosition.pitch,
                     cameraPadding = DpPadding.Zero,
                     fitPadding = DpPadding(
                         left = 44.dp,
@@ -579,14 +616,16 @@ fun MapScreen(
             }
         }
 
-        MaplibreMap(
-            modifier = Modifier.fillMaxSize(),
-            state = mapState,
-            cameraConstraints = BogotaMapConfig.cameraConstraints,
-            interactions = mapInteractions,
-            uiOptions = uiOptions,
-            overlay = { include(MapOverlay.None) },
-        )
+        if (isMapReadyToMount) {
+            MaplibreMap(
+                modifier = Modifier.fillMaxSize(),
+                state = mapState,
+                cameraConstraints = BogotaMapConfig.cameraConstraints,
+                interactions = mapInteractions,
+                uiOptions = uiOptions,
+                overlay = { include(MapOverlay.None) },
+            )
+        }
 
         Column(
             verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -688,7 +727,7 @@ fun MapScreen(
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        modifier = Modifier.padding(start = 12.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
+                        modifier = Modifier.padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.PinDrop,
@@ -704,41 +743,51 @@ fun MapScreen(
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.SemiBold,
                         )
-                        Icon(
-                            imageVector = Icons.Rounded.Close,
-                            contentDescription = "Cancelar selección",
+                        Box(
+                            contentAlignment = Alignment.Center,
                             modifier = Modifier
-                                .size(18.dp)
+                                .size(28.dp)
                                 .clip(CircleShape)
                                 .clickable(onClick = mapVM::cancelPickingPoint),
-                        )
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "Cancelar selección",
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
                     }
                 }
             }
         }
 
-        Column(
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+        AnimatedVisibility(
+            visible = !isSearchActive,
+            enter = fadeIn(),
+            exit = fadeOut(),
             modifier = Modifier
                 .align(Alignment.TopEnd)
                 .statusBarsPadding()
-                .padding(top = TOP_CONTROLS_OFFSET, end = 12.dp),
+                .padding(top = TOP_CONTROLS_OFFSET, end = 14.dp),
         ) {
-            MapLayerToggleButton(
-                checked = showSitpZones,
-                onToggle = mapVM::toggleSitpZones,
-                checkedIcon = Icons.Rounded.Layers,
-                uncheckedIcon = Icons.Outlined.Layers,
-                contentDescription = if (showSitpZones) "Hide SITP zones" else "Show SITP zones",
-            )
+            Column(
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                MapLayerToggleButton(
+                    checked = showSitpZones,
+                    onToggle = mapVM::toggleSitpZones,
+                    checkedIcon = Icons.Rounded.Layers,
+                    uncheckedIcon = Icons.Outlined.Layers,
+                    contentDescription = if (showSitpZones) "Ocultar zonas SITP" else "Mostrar zonas SITP",
+                )
 
-            MapLayerToggleButton(
-                checked = showTrunkLines,
-                onToggle = mapVM::toggleTrunkLines,
-                checkedIcon = Icons.Rounded.Route,
-                uncheckedIcon = Icons.Outlined.Route,
-                contentDescription = if (showTrunkLines) "Hide trunk lines" else "Show trunk lines",
-            )
+                MapLayerToggleButton(
+                    checked = showTrunkLines,
+                    onToggle = mapVM::toggleTrunkLines,
+                    checkedIcon = Icons.Rounded.Route,
+                    uncheckedIcon = Icons.Outlined.Route,
+                    contentDescription = if (showTrunkLines) "Ocultar troncales" else "Mostrar troncales",
+                )
 
             val locationReady = locationController.hasPermission && locationController.isLocationEnabled
             val locationIcon  = when {
@@ -762,18 +811,35 @@ fun MapScreen(
                 contentDescription = "Buscar rutas por zonas",
             )
 
-            AnimatedVisibility(
-                visible = bounds != null,
-                enter = fadeIn(),
-                exit = fadeOut(),
-            ) {
-                MapLayerToggleButton(
-                    checked = needsRouteRecenter,
-                    onToggle = { bounds?.let(::fitSelectionBounds) },
-                    checkedIcon = Icons.Rounded.CenterFocusStrong,
-                    uncheckedIcon = Icons.Rounded.CenterFocusStrong,
-                    contentDescription = "Centrar ruta",
-                )
+            val is3dTilted = mapState.cameraPosition.pitch >= PITCH_3D_THRESHOLD
+            MapCameraDimensionButton(
+                is3d = is3dTilted,
+                onToggle = {
+                    val targetPitch = if (is3dTilted) 0.0 else PITCH_3D_ANGLE
+                    coroutineScope.launch {
+                        mapState.animateCamera(
+                            update = CameraUpdate(pitch = targetPitch),
+                            animation = CameraAnimation.Ease(from = CameraAnimation.Ease.Standard) {
+                                duration = 380.milliseconds
+                            },
+                        )
+                    }
+                },
+            )
+
+                AnimatedVisibility(
+                    visible = bounds != null,
+                    enter = fadeIn(),
+                    exit = fadeOut(),
+                ) {
+                    MapLayerToggleButton(
+                        checked = needsRouteRecenter,
+                        onToggle = { bounds?.let(::fitSelectionBounds) },
+                        checkedIcon = Icons.Rounded.CenterFocusStrong,
+                        uncheckedIcon = Icons.Rounded.CenterFocusStrong,
+                        contentDescription = "Centrar ruta",
+                    )
+                }
             }
         }
 
@@ -822,6 +888,28 @@ fun MapScreen(
             onShowSheet = mapVM::showSheet,
             onSheetHeightChanged = { sheetHeightDp = it },
         )
+
+        // Semi-transparent scrim blocking taps behind the search overlay and closing it on tap outside.
+        AnimatedVisibility(
+            visible = isSearchActive,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier.fillMaxSize(),
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.28f))
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = {
+                            isSearchActive = false
+                            mapVM.clearSearchQuery()
+                        },
+                    ),
+            )
+        }
 
         // Floating 3-pill top app bar rendered on top so its search dropdown sits above map controls.
         val barTitle = when {
@@ -890,6 +978,42 @@ private fun MapLayerToggleButton(
                 imageVector = if (checked) checkedIcon else uncheckedIcon,
                 contentDescription = contentDescription,
                 modifier = Modifier.size(24.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun MapCameraDimensionButton(
+    is3d: Boolean,
+    onToggle: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    val containerColor by animateColorAsState(
+        targetValue = if (is3d) colorScheme.primaryContainer else colorScheme.surfaceContainerHigh,
+    )
+    val contentColor by animateColorAsState(
+        targetValue = if (is3d) colorScheme.onPrimaryContainer else colorScheme.onSurfaceVariant,
+    )
+    val description = if (is3d) "Cambiar a vista 2D" else "Cambiar a vista 3D"
+
+    Surface(
+        checked = is3d,
+        onCheckedChange = { onToggle() },
+        modifier = modifier
+            .size(44.dp)
+            .semantics { contentDescription = description },
+        shape = CircleShape,
+        color = containerColor,
+        contentColor = contentColor,
+        shadowElevation = 3.dp,
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Text(
+                text = if (is3d) "3D" else "2D",
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Bold,
             )
         }
     }

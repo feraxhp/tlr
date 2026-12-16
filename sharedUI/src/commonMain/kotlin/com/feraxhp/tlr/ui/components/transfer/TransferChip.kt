@@ -110,7 +110,7 @@ fun TransferChip(transfer: Transfer, modifier: Modifier = Modifier) {
                 ) {
                     Icon(
                         imageVector = Icons.Default.MultipleStop,
-                        contentDescription = "transfer"
+                        contentDescription = "Transbordos disponibles"
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(

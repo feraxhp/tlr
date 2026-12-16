@@ -24,7 +24,6 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.DirectionsBus
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Icon
@@ -70,9 +69,12 @@ internal fun ActiveJourneyHeader(
             .fillMaxWidth()
             .padding(start = 6.dp, end = 6.dp, bottom = 6.dp),
     ) {
-        IconButton(
-            onClick = onBack,
-            modifier = Modifier.size(36.dp),
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .size(40.dp)
+                .clip(CircleShape)
+                .clickable(onClick = onBack),
         ) {
             Icon(
                 imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
@@ -97,9 +99,12 @@ internal fun ActiveJourneyHeader(
             )
         }
 
-        IconButton(
-            onClick = onDismissSheet,
-            modifier = Modifier.size(36.dp),
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .size(40.dp)
+                .clip(CircleShape)
+                .clickable(onClick = onDismissSheet),
         ) {
             Icon(
                 imageVector = Icons.Rounded.KeyboardArrowDown,

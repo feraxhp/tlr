@@ -53,8 +53,10 @@ interface TransitRealtimeApi {
  * (`?routes=id1,id2`, `Accept-Encoding: gzip`, `If-None-Match` / `304 Not Modified`).
  */
 class KtorTransitRealtimeApi(
-    private val httpClient: HttpClient = createTransitHttpClient(),
+    httpClientFactory: () -> HttpClient = ::createTransitHttpClient,
 ) : TransitRealtimeApi {
+    private val httpClientLazy = lazy(httpClientFactory)
+    private val httpClient: HttpClient get() = httpClientLazy.value
 
     override suspend fun fetchPositions(
         config: TransitRealtimeConfig,
@@ -117,7 +119,7 @@ class KtorTransitRealtimeApi(
     }
 
     override fun close() {
-        httpClient.close()
+        if (httpClientLazy.isInitialized()) httpClient.close()
     }
 
     private suspend inline fun <T> fetchFeedBytes(

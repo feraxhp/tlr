@@ -37,7 +37,6 @@ import androidx.compose.material.icons.rounded.SwapVert
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Icon
@@ -278,9 +277,12 @@ private fun ReopenSelectionSheetButton(
                 )
             }
 
-            IconButton(
-                onClick = onClearSelection,
-                modifier = Modifier.size(34.dp),
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(CircleShape)
+                    .clickable(onClick = onClearSelection),
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Close,
@@ -527,6 +529,7 @@ private fun TransitSelectionSheet(
 
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(start = 16.dp, end = 6.dp, bottom = 6.dp),
@@ -541,14 +544,23 @@ private fun TransitSelectionSheet(
                     )
 
                     val canSwap = if (pointSearch.isActive) {
-                        (pointSearch.origin != null) || (pointSearch.destination != null)
+                        (pointSearch.origin != null) && (pointSearch.destination != null)
                     } else {
                         selectionState.selectedStops.size >= 2
                     }
                     if (canSwap) {
-                        IconButton(
-                            onClick = if (pointSearch.isActive) onSwapPointAnchors else onReverseStopOrder,
-                            modifier = Modifier.size(36.dp),
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(CircleShape)
+                                .clickable(
+                                    onClick = if (pointSearch.isActive) {
+                                        onSwapPointAnchors
+                                    } else {
+                                        onReverseStopOrder
+                                    },
+                                ),
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.SwapVert,
@@ -558,19 +570,28 @@ private fun TransitSelectionSheet(
                         }
                     }
 
-                    TextButton(
-                        onClick = onClearSelection,
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .height(36.dp)
+                            .clip(CircleShape)
+                            .clickable(onClick = onClearSelection)
+                            .padding(horizontal = 10.dp),
                     ) {
                         Text(
                             text = "Limpiar",
                             style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = colorScheme.primary,
                         )
                     }
 
-                    IconButton(
-                        onClick = onDismissSheet,
-                        modifier = Modifier.size(36.dp),
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .clickable(onClick = onDismissSheet),
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.KeyboardArrowDown,
@@ -740,19 +761,14 @@ private fun SelectionOverviewBody(
                 )
             }
 
-            item(key = "single_stop_hint") {
-                Text(
-                    text = "Toca una fila para dibujarla, la píldora para ver su recorrido, o toca otra estación como destino.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = colorScheme.onSurfaceVariant,
-                )
-            }
-
-            if (selectionState.pinnedRouteIds.isNotEmpty()) {
-                item(key = "pinned_banner") {
-                    PinnedRoutesBanner(
-                        pinnedCount = selectionState.pinnedRouteIds.size,
-                        onClearPinnedRoutes = onClearPinnedRoutes,
+            val hasVisibleRoutes = selectionState.pinnedRouteIds.isNotEmpty() ||
+                selectionState.showAllSingleStopRoutes
+            if (!hasVisibleRoutes) {
+                item(key = "single_stop_hint") {
+                    Text(
+                        text = "Toca una fila para dibujarla, la píldora para ver su recorrido, o toca otra estación como destino.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colorScheme.onSurfaceVariant,
                     )
                 }
             }
@@ -771,14 +787,42 @@ private fun SelectionOverviewBody(
                 item(key = "routes_loading") { LoadingRoutesRow() }
             } else {
                 item(key = "single_routes_header") {
+                    val pinnedCount = selectionState.pinnedRouteIds.size
+                    val headerLabel = if (pinnedCount > 0) {
+                        "Rutas (${selectionState.singleStopRoutes.size})"
+                    } else {
+                        "Rutas que paran aquí (${selectionState.singleStopRoutes.size})"
+                    }
+
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         SectionHeader(
-                            title = "Rutas que paran aquí (${selectionState.singleStopRoutes.size})",
+                            title = headerLabel,
                             modifier = Modifier.weight(1f),
                         )
+
+                        if (pinnedCount > 0) {
+                            Surface(
+                                shape = CircleShape,
+                                color = colorScheme.primaryContainer,
+                                contentColor = colorScheme.onPrimaryContainer,
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .clickable(onClick = onClearPinnedRoutes),
+                            ) {
+                                Text(
+                                    text = "Ocultar ($pinnedCount)",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                )
+                            }
+                        }
+
                         if (selectionState.singleStopRoutes.isNotEmpty()) {
                             TextButton(
                                 onClick = onToggleShowAllRoutes,

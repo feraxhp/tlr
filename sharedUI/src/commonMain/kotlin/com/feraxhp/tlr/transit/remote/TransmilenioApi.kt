@@ -30,8 +30,10 @@ import com.feraxhp.tlr.transit.data.entities.TmWagonEntity
  * GeoJSON feature fetches in WGS84 (`outSR=4326`).
  */
 class TransmilenioApi(
-    private val httpClient: HttpClient = createTransitHttpClient(),
+    httpClientFactory: () -> HttpClient = ::createTransitHttpClient,
 ) {
+    private val httpClientLazy = lazy(httpClientFactory)
+    private val httpClient: HttpClient get() = httpClientLazy.value
     companion object {
         private const val BASE_URL = "https://gis.transmilenio.gov.co/arcgis/rest/services"
 
@@ -270,7 +272,7 @@ class TransmilenioApi(
     }
 
     fun close() {
-        httpClient.close()
+        if (httpClientLazy.isInitialized()) httpClient.close()
     }
 
     private suspend fun fetchStatisticsAttributes(

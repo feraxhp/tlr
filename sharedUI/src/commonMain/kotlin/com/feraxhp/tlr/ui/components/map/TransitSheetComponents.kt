@@ -2,7 +2,6 @@ package com.feraxhp.tlr.ui.components.map
 
 import kotlin.math.roundToInt
 
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.defaultMinSize
@@ -24,7 +23,6 @@ import androidx.compose.material.icons.rounded.Train
 import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -188,44 +186,6 @@ internal fun SingleStopInfoCard(
                         )
                     }
                 }
-            }
-        }
-    }
-}
-
-@Composable
-internal fun PinnedRoutesBanner(
-    pinnedCount: Int,
-    onClearPinnedRoutes: () -> Unit,
-) {
-    val colorScheme = MaterialTheme.colorScheme
-    val label       = if (pinnedCount == 1) "1 ruta" else "$pinnedCount rutas"
-
-    Surface(
-        shape = RoundedCornerShape(12.dp),
-        color = colorScheme.primaryContainer,
-        contentColor = colorScheme.onPrimaryContainer,
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.padding(start = 12.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
-        ) {
-            Text(
-                text = "Mostrando $label en el mapa",
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.Medium,
-                modifier = Modifier.weight(1f),
-            )
-            TextButton(
-                onClick = onClearPinnedRoutes,
-                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-            ) {
-                Text(
-                    text = "Ocultar",
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.SemiBold,
-                )
             }
         }
     }

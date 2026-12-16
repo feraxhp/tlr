@@ -33,7 +33,7 @@ fun EmptyCard(modifier: Modifier = Modifier) {
         ){
             Icon (
                 imageVector = Icons.Default.Contactless,
-                contentDescription = "Error",
+                contentDescription = "Lectura sin contacto",
                 modifier = Modifier
                     .padding(vertical = 32.dp)
                     .size(95.dp),

@@ -60,7 +60,7 @@ fun ReadingCard(progress: Float?, modifier: Modifier = Modifier) {
                 modifier = Modifier.padding(top = 16.dp)
             )
             Text(
-                text = "Manten la tarjeta cerca del dispositivo",
+                text = "Mantén la tarjeta cerca del dispositivo",
                 textAlign = TextAlign.Center,
                 style = MaterialTheme.typography.bodyLarge,
                 modifier = Modifier.padding(vertical = 16.dp)
