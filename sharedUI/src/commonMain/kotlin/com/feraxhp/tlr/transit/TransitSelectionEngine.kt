@@ -586,41 +586,38 @@ object TransitSelectionEngine {
 
         if (count == 0) return null
 
+        // Camera auto-fit key intentionally excludes radius values and auto-selected segments so
+        // dragging any radius slider preserves the user's current zoom & pan; the bounding box
+        // coordinates themselves still update immediately for on-demand "Centrar ruta" framing.
         val key = when {
             state.inspectedRoute != null -> "detail:${state.inspectedRoute.route.id}"
             state.pointSearch.isActive -> buildString {
                 append("pt:")
                 append(anchorCameraKey(state.pointSearch.origin))
-                append('|')
-                append(state.pointSearch.originRadiusMeters)
                 append("->")
                 append(anchorCameraKey(state.pointSearch.destination))
-                append('|')
-                append(state.pointSearch.destinationRadiusMeters)
-                if (state.activeSegments.isNotEmpty()) {
-                    append('|')
-                    append(
-                        state.activeSegments.joinToString(",") {
-                            "${it.route.id}:${it.fromStopKey.orEmpty()}-${it.toStopKey.orEmpty()}"
-                        },
-                    )
+                if (state.selectedJourneyIds.isNotEmpty()) {
+                    append("|pick:")
+                    append(state.selectedJourneyIds.sorted().joinToString(","))
                 }
             }
-            state.activeSegments.isNotEmpty() -> buildString {
-                append("seg:")
+            state.selectedStops.isNotEmpty() -> buildString {
+                append("stops:")
                 append(state.selectedStops.joinToString(",") { it.stopKey })
-                append("|r:")
-                append(state.sitpDestinationRadiusMeters)
-                append('|')
-                append(
-                    state.activeSegments.joinToString(",") {
-                        "${it.route.id}:${it.fromStopKey.orEmpty()}-${it.toStopKey.orEmpty()}"
-                    },
-                )
+                if (state.pinnedRouteIds.isNotEmpty()) {
+                    append("|pins:")
+                    append(state.pinnedRouteIds.sorted().joinToString(","))
+                }
+                if (state.showAllSingleStopRoutes) {
+                    append("|all")
+                }
+                if (state.selectedJourneyIds.isNotEmpty()) {
+                    append("|pick:")
+                    append(state.selectedJourneyIds.sorted().joinToString(","))
+                }
             }
-            state.selectedStops.isNotEmpty() -> "stops:" +
-                state.selectedStops.joinToString(",") { it.stopKey } +
-                "|r:${state.sitpDestinationRadiusMeters}"
+            state.pinnedRouteIds.isNotEmpty() -> "pins:" +
+                state.pinnedRouteIds.sorted().joinToString(",")
             else -> return null
         }
 

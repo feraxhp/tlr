@@ -19,6 +19,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.material.icons.rounded.CenterFocusStrong
 import androidx.compose.material.icons.rounded.LocationSearching
 import androidx.compose.material.icons.rounded.LocationDisabled
 import androidx.compose.material.icons.rounded.MyLocation
@@ -85,6 +86,7 @@ import com.feraxhp.tlr.map.style.DefaultParkGreenSeed
 import com.feraxhp.tlr.map.style.TransitOverlayConfig
 import com.feraxhp.tlr.map.style.TransitColors
 import com.feraxhp.tlr.map.style.TransitLayers
+import com.feraxhp.tlr.transit.SelectionCameraBounds
 import com.feraxhp.tlr.transit.InspectedRouteStop
 import com.feraxhp.tlr.map.location.UserLocation
 import com.feraxhp.tlr.transit.PointSearchRole
@@ -150,6 +152,7 @@ fun MapScreen(
     var isSearchActive            by remember { mutableStateOf(false) }
     var askedLocationOnEnter      by rememberSaveable { mutableStateOf(false) }
     var pendingCenterOnUser       by remember { mutableStateOf(false) }
+    var needsRouteRecenter        by remember { mutableStateOf(false) }
 
     val isTmOnlyMode        by rememberUpdatedState(selectionState.isTmOnlyMode)
     val isPointSearchActive by rememberUpdatedState(selectionState.pointSearch.isActive)
@@ -366,52 +369,63 @@ fun MapScreen(
             }
         }
 
-        // Auto-frame the active station, route, journey, or inspected route above the sheet.
-        val bounds = selectionState.cameraBounds
-        LaunchedEffect(bounds?.key) {
-            if (bounds == null) return@LaunchedEffect
-            val bottomPad = computeBottomFitPadding(
-                sheetVisible = selectionState.isSheetVisible,
-                hasSelection = selectionState.hasSelection,
-            )
-            val fit = CameraFit(
-                cameraPadding = DpPadding.Zero,
-                fitPadding = DpPadding(
-                    left = 44.dp,
-                    top = CAMERA_TOP_FIT_PADDING,
-                    right = 68.dp,
-                    bottom = bottomPad,
-                ),
-            )
-            val targetBox = if (bounds.isSinglePoint) {
-                val centerLon   = (bounds.minLon + bounds.maxLon) * 0.5
-                val centerLat   = (bounds.minLat + bounds.maxLat) * 0.5
-                val currentZoom = mapState.cameraPosition.zoom
-                val zoomScale   = if (currentZoom > BASE_FOCUS_ZOOM) {
-                    2.0.pow(BASE_FOCUS_ZOOM - currentZoom)
-                } else {
-                    1.0
-                }
-                val delta = (SINGLE_STOP_FIT_DEG * zoomScale).coerceIn(MIN_POINT_FIT_DEG, SINGLE_STOP_FIT_DEG)
-                BoundingBox(
-                    west = centerLon - delta,
-                    south = centerLat - delta,
-                    east = centerLon + delta,
-                    north = centerLat + delta,
+        fun fitSelectionBounds(targetBounds: SelectionCameraBounds) {
+            coroutineScope.launch {
+                val bottomPad = computeBottomFitPadding(
+                    sheetVisible = selectionState.isSheetVisible,
+                    hasSelection = selectionState.hasSelection,
                 )
-            } else {
-                BoundingBox(
-                    west = bounds.minLon,
-                    south = bounds.minLat,
-                    east = bounds.maxLon,
-                    north = bounds.maxLat,
+                val fit = CameraFit(
+                    cameraPadding = DpPadding.Zero,
+                    fitPadding = DpPadding(
+                        left = 44.dp,
+                        top = CAMERA_TOP_FIT_PADDING,
+                        right = 68.dp,
+                        bottom = bottomPad,
+                    ),
+                )
+                val targetBox = if (targetBounds.isSinglePoint) {
+                    val centerLon   = (targetBounds.minLon + targetBounds.maxLon) * 0.5
+                    val centerLat   = (targetBounds.minLat + targetBounds.maxLat) * 0.5
+                    val currentZoom = mapState.cameraPosition.zoom
+                    val zoomScale   = if (currentZoom > BASE_FOCUS_ZOOM) {
+                        2.0.pow(BASE_FOCUS_ZOOM - currentZoom)
+                    } else {
+                        1.0
+                    }
+                    val delta = (SINGLE_STOP_FIT_DEG * zoomScale).coerceIn(MIN_POINT_FIT_DEG, SINGLE_STOP_FIT_DEG)
+                    BoundingBox(
+                        west = centerLon - delta,
+                        south = centerLat - delta,
+                        east = centerLon + delta,
+                        north = centerLat + delta,
+                    )
+                } else {
+                    BoundingBox(
+                        west = targetBounds.minLon,
+                        south = targetBounds.minLat,
+                        east = targetBounds.maxLon,
+                        north = targetBounds.maxLat,
+                    )
+                }
+                needsRouteRecenter = false
+                mapState.animateCameraToBounds(
+                    boundingBox = targetBox,
+                    fit = fit,
+                    animation = cameraFitAnimation,
                 )
             }
-            mapState.animateCameraToBounds(
-                boundingBox = targetBox,
-                fit = fit,
-                animation = cameraFitAnimation,
-            )
+        }
+
+        // Auto-frame the active station, route, journey, or inspected route above the sheet
+        // (radius slider tweaks keep the user's current zoom & pan and highlight "Centrar ruta").
+        val bounds = selectionState.cameraBounds
+        LaunchedEffect(bounds?.key) {
+            if (bounds == null) {
+                needsRouteRecenter = false
+                return@LaunchedEffect
+            }
+            fitSelectionBounds(bounds)
         }
 
         fun focusStopFromTimeline(stop: InspectedRouteStop) {
@@ -600,6 +614,20 @@ fun MapScreen(
                 uncheckedIcon = Icons.Outlined.PinDrop,
                 contentDescription = "Buscar rutas por zonas",
             )
+
+            AnimatedVisibility(
+                visible = bounds != null,
+                enter = fadeIn(),
+                exit = fadeOut(),
+            ) {
+                MapLayerToggleButton(
+                    checked = needsRouteRecenter,
+                    onToggle = { bounds?.let(::fitSelectionBounds) },
+                    checkedIcon = Icons.Rounded.CenterFocusStrong,
+                    uncheckedIcon = Icons.Rounded.CenterFocusStrong,
+                    contentDescription = "Centrar ruta",
+                )
+            }
         }
 
         TransitSelectionOverlay(
@@ -618,12 +646,21 @@ fun MapScreen(
             onRemoveStop = mapVM::removeSelectedStop,
             onReorderStop = mapVM::reorderSelectedStop,
             onReverseStopOrder = mapVM::reverseStopOrder,
-            onSitpDestinationRadiusChange = mapVM::setSitpDestinationRadius,
+            onSitpDestinationRadiusChange = { radius ->
+                needsRouteRecenter = true
+                mapVM.setSitpDestinationRadius(radius)
+            },
             onUseMyLocationAsOrigin = ::onUseMyLocationAsOriginClick,
             onPickPointOnMap = mapVM::startPickingPoint,
             onClearPoint = mapVM::clearPointAnchor,
-            onOriginPointRadiusChange = mapVM::setOriginPointRadius,
-            onDestinationPointRadiusChange = mapVM::setDestinationPointRadius,
+            onOriginPointRadiusChange = { radius ->
+                needsRouteRecenter = true
+                mapVM.setOriginPointRadius(radius)
+            },
+            onDestinationPointRadiusChange = { radius ->
+                needsRouteRecenter = true
+                mapVM.setDestinationPointRadius(radius)
+            },
             onSwapPointAnchors = mapVM::swapPointAnchors,
             onClearSelection = mapVM::clearSelection,
             onDismissSheet = mapVM::dismissSheet,

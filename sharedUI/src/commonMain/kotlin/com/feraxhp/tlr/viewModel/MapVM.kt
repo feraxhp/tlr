@@ -511,7 +511,7 @@ class MapVM(
         val clamped = radiusMeters.coerceIn(MIN_POINT_RADIUS_METERS, MAX_POINT_RADIUS_METERS)
         _selectionInput.update { current ->
             if (current.originRadiusMeters == clamped) current
-            else current.copy(originRadiusMeters = clamped, selectedJourneyIds = emptySet())
+            else current.copy(originRadiusMeters = clamped)
         }
     }
 
@@ -519,7 +519,7 @@ class MapVM(
         val clamped = radiusMeters.coerceIn(MIN_POINT_RADIUS_METERS, MAX_POINT_RADIUS_METERS)
         _selectionInput.update { current ->
             if (current.destinationRadiusMeters == clamped) current
-            else current.copy(destinationRadiusMeters = clamped, selectedJourneyIds = emptySet())
+            else current.copy(destinationRadiusMeters = clamped)
         }
     }
 

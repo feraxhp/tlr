@@ -432,6 +432,94 @@ class TransitSelectionEngineTest {
         assertTrue(hub.usesNearbyDestination)
     }
 
+    @Test
+    fun keepsCameraAutoFitKeyStableAcrossRadiusSliderChanges() {
+        val directory = buildSampleDirectory()
+        val index     = TransitRouteIndex(
+            version = "test",
+            routes = listOf(
+                route("r_near", "K304", listOf("sitp:S1", "sitp:S3"), agency = TransitAgency.SITP_URBANO),
+            ),
+        )
+
+        // SITP destination radius mode: 0 m -> 350 m must not trigger auto-zoom,
+        // while fresh bounds still expand to include the larger search circle.
+        val sitpZero = TransitSelectionEngine.compute(
+            selectedStopKeys = listOf("sitp:S1", "sitp:S2"),
+            pinnedRouteIds = emptySet(),
+            showAllSingleStopRoutes = false,
+            selectedJourneyIds = emptySet(),
+            inspectedRouteId = null,
+            isSheetDismissed = false,
+            directory = directory,
+            routeIndex = index,
+            sitpDestinationRadiusMeters = 0,
+        )
+        val sitpExpanded = TransitSelectionEngine.compute(
+            selectedStopKeys = listOf("sitp:S1", "sitp:S2"),
+            pinnedRouteIds = emptySet(),
+            showAllSingleStopRoutes = false,
+            selectedJourneyIds = emptySet(),
+            inspectedRouteId = null,
+            isSheetDismissed = false,
+            directory = directory,
+            routeIndex = index,
+            sitpDestinationRadiusMeters = 350,
+        )
+
+        val sitpZeroBounds     = requireNotNull(sitpZero.cameraBounds)
+        val sitpExpandedBounds = requireNotNull(sitpExpanded.cameraBounds)
+        assertEquals(sitpZeroBounds.key, sitpExpandedBounds.key)
+        assertTrue(sitpExpandedBounds.maxLon > sitpZeroBounds.maxLon)
+        assertTrue(sitpExpandedBounds.minLat < sitpZeroBounds.minLat)
+
+        // Point-to-point mode: expanding both origin and destination radii must keep
+        // the auto-fit key stable while updating framing coordinates for on-demand recenter.
+        val originPin = PointAnchor(longitude = -74.0700, latitude = 4.6305, label = "Origen A")
+        val destPin   = PointAnchor(longitude = -74.0700, latitude = 4.6100, label = "Destino B")
+
+        val pointTight = TransitSelectionEngine.compute(
+            selectedStopKeys = emptyList(),
+            pinnedRouteIds = emptySet(),
+            showAllSingleStopRoutes = false,
+            selectedJourneyIds = emptySet(),
+            inspectedRouteId = null,
+            isSheetDismissed = false,
+            directory = directory,
+            routeIndex = index,
+            pointSearchInput = PointSearchInput(
+                origin = originPin,
+                destination = destPin,
+                originRadiusMeters = 150,
+                destinationRadiusMeters = 100,
+            ),
+        )
+        val pointWide = TransitSelectionEngine.compute(
+            selectedStopKeys = emptyList(),
+            pinnedRouteIds = emptySet(),
+            showAllSingleStopRoutes = false,
+            selectedJourneyIds = emptySet(),
+            inspectedRouteId = null,
+            isSheetDismissed = false,
+            directory = directory,
+            routeIndex = index,
+            pointSearchInput = PointSearchInput(
+                origin = originPin,
+                destination = destPin,
+                originRadiusMeters = 600,
+                destinationRadiusMeters = 500,
+            ),
+        )
+
+        val pointTightBounds = requireNotNull(pointTight.cameraBounds)
+        val pointWideBounds  = requireNotNull(pointWide.cameraBounds)
+        assertEquals(pointTightBounds.key, pointWideBounds.key)
+        assertTrue(pointWideBounds.maxLat > pointTightBounds.maxLat)
+        assertTrue(pointWideBounds.minLat < pointTightBounds.minLat)
+        assertTrue(pointWideBounds.maxLon > pointTightBounds.maxLon)
+        assertTrue(pointWideBounds.minLon < pointTightBounds.minLon)
+    }
+
     private fun buildSampleDirectory(): TransitStopDirectory {
         val tmStations = listOf(
             tmStation(1, "Estación Norte", lon = -74.0800, lat = 4.6200),
