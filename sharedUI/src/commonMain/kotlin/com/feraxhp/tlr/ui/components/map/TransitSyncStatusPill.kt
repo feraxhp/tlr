@@ -64,10 +64,17 @@ fun TransitSyncStatusPill(
     syncState: TransitSyncState,
     onRetry: () -> Unit,
     modifier: Modifier = Modifier,
+    isOnline: Boolean = true,
 ) {
     var dismissedOfflineBanner by remember { mutableStateOf(false) }
     var hadDownloadOrError     by remember { mutableStateOf(false) }
     var showUpdatedBriefly     by remember { mutableStateOf(false) }
+
+    LaunchedEffect(isOnline) {
+        if (!isOnline) {
+            dismissedOfflineBanner = false
+        }
+    }
 
     LaunchedEffect(syncState) {
         when (syncState) {
@@ -96,16 +103,22 @@ fun TransitSyncStatusPill(
         }
     }
 
-    val bannerMode = when (syncState) {
-        TransitSyncState.Idle        -> SyncBannerMode.Hidden
-        TransitSyncState.Checking    -> SyncBannerMode.Checking
-        TransitSyncState.Downloading -> SyncBannerMode.Downloading
-        TransitSyncState.UpToDate    -> if (showUpdatedBriefly) SyncBannerMode.Updated else SyncBannerMode.Hidden
-        is TransitSyncState.Error    -> when {
+    val bannerMode = when {
+        !isOnline -> when {
+            (syncState is TransitSyncState.Error) && !syncState.hasCachedData -> SyncBannerMode.OfflineEmpty
+            dismissedOfflineBanner                                            -> SyncBannerMode.Hidden
+            else                                                              -> SyncBannerMode.OfflineCached
+        }
+        syncState is TransitSyncState.Idle        -> SyncBannerMode.Hidden
+        syncState is TransitSyncState.Checking    -> SyncBannerMode.Checking
+        syncState is TransitSyncState.Downloading -> SyncBannerMode.Downloading
+        syncState is TransitSyncState.UpToDate    -> if (showUpdatedBriefly) SyncBannerMode.Updated else SyncBannerMode.Hidden
+        syncState is TransitSyncState.Error       -> when {
             !syncState.hasCachedData -> SyncBannerMode.OfflineEmpty
             dismissedOfflineBanner   -> SyncBannerMode.Hidden
             else                     -> SyncBannerMode.OfflineCached
         }
+        else -> SyncBannerMode.Hidden
     }
 
     AnimatedVisibility(

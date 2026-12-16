@@ -240,6 +240,72 @@ data class InspectedRouteDetail(
 )
 
 /**
+ * Role of a stop inside an active (committed) journey timeline.
+ */
+enum class ActiveJourneyStopRole {
+    BOARDING,
+    INTERMEDIATE,
+    TRANSFER,
+    ALIGHTING,
+}
+
+/**
+ * Single ordered stop along a leg of an active journey committed by the user.
+ */
+@Immutable
+data class ActiveJourneyStop(
+    val stopKey: String,
+    val name: String,
+    val wagonHint: String?,
+    val longitude: Double?,
+    val latitude: Double?,
+    val role: ActiveJourneyStopRole,
+)
+
+/**
+ * One bus leg inside an active journey, carrying the currently selected bus route,
+ * optional alternative routes serving the exact same leg (for transfer hubs), and its
+ * ordered stop slice from boarding to alighting/transfer.
+ */
+@Immutable
+data class ActiveJourneyLegDetail(
+    val legIndex: Int,
+    val activeRoute: TransitRoute,
+    val alternativeRoutes: List<TransitRoute>,
+    val fromStopKey: String,
+    val toStopKey: String,
+    val fromStopName: String,
+    val toStopName: String,
+    val stopCount: Int,
+    val distanceMeters: Double,
+    val boardingWagonHint: String?,
+    val stops: List<ActiveJourneyStop>,
+)
+
+/**
+ * Committed travel plan opened by tapping an already-highlighted journey card a second time,
+ * navigating the Bottom Sheet into step-by-step ride mode and activating live bus tracking.
+ */
+@Immutable
+data class ActiveJourneyDetail(
+    val id: String,
+    val title: String,
+    val legs: List<ActiveJourneyLegDetail>,
+    val totalStops: Int,
+    val totalDistanceMeters: Double,
+    val departureWalkMeters: Double = 0.0,
+    val departureStopName: String?  = null,
+    val arrivalWalkMeters: Double   = 0.0,
+    val arrivalStopName: String?    = null,
+) {
+    val activeRouteIds: Set<String>
+        get() = legs.mapTo(LinkedHashSet()) { it.activeRoute.id }
+
+    val usesNearbyOrigin: Boolean get() = (departureWalkMeters > 0.0) && (departureStopName != null)
+    val usesNearbyDestination: Boolean get() = (arrivalWalkMeters > 0.0) && (arrivalStopName != null)
+}
+
+/**
  * Route slice ready to serialize into GeoJSON for MapLibre rendering.
  *
  * When [fromStopKey] and [toStopKey] are non-null, the route polyline is clipped strictly
@@ -293,6 +359,7 @@ data class TransitSelectionState(
     val directJourneys: List<JourneyOption>       = emptyList(),
     val transferHubGroups: List<TransferHubGroup> = emptyList(),
     val inspectedRoute: InspectedRouteDetail?     = null,
+    val activeJourney: ActiveJourneyDetail?       = null,
     val activeSegments: List<ActiveRouteSegment>  = emptyList(),
     val transferStopKeys: Set<String>             = emptySet(),
     val highlightedStopKeys: Set<String>          = emptySet(),
@@ -310,10 +377,30 @@ data class TransitSelectionState(
         get() = selectedStops.isNotEmpty() ||
             pinnedRouteIds.isNotEmpty() ||
             (inspectedRoute != null) ||
+            (activeJourney != null) ||
             pointSearch.isActive
 
     val isSheetVisible: Boolean
         get() = hasSelection && !isSheetDismissed
+
+    /**
+     * Route IDs eligible for live GTFS-Realtime bus tracking:
+     * - Single route inspected (via pill tap or search).
+     * - Committed active journey (2nd tap on a journey card).
+     * - Pinned route(s) on a selected stop or standalone route selection.
+     * - Single stop with `"Ver todas"` enabled.
+     *
+     * Remains empty when idle or merely previewing/comparing journey options.
+     */
+    val liveTrackedRouteIds: Set<String>
+        get() = when {
+            inspectedRoute != null      -> setOf(inspectedRoute.route.id)
+            activeJourney != null       -> activeJourney.activeRouteIds
+            pinnedRouteIds.isNotEmpty() -> pinnedRouteIds
+            showAllSingleStopRoutes && (selectedStops.size == 1) ->
+                singleStopRoutes.mapTo(LinkedHashSet()) { it.id }
+            else -> emptySet()
+        }
 
     /** True when the first selected stop is a TransMilenio station, hiding SITP stops from map & tap hits. */
     val isTmOnlyMode: Boolean

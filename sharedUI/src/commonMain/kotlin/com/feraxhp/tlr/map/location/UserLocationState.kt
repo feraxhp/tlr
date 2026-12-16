@@ -12,6 +12,8 @@ data class UserLocation(
     val latitude: Double,
     val longitude: Double,
     val accuracyMeters: Float? = null,
+    val speedMetersPerSecond: Float? = null,
+    val bearingDegrees: Float? = null,
 )
 
 /**

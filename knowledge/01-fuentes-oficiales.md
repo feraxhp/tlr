@@ -33,9 +33,10 @@ Los horarios, secuencias de paradas y `shapes` de rutas se publican en el portal
   ```
   https://datosabiertos.bogota.gov.co/api/3/action/package_show?id=especificacion-gtfs-general-transport-feed-specification-sitp
   ```
-- **Host real de los ZIPs:** `https://storage.googleapis.com/gtfs-estaticos/<archivo>.zip`
-  - Snapshot actual usado por la app: `https://storage.googleapis.com/gtfs-estaticos/GTFS_20260929.zip`
-  - Históricos observados en el mismo bucket: `GTFS-2022-10-13.zip`, `GTFS-2022-11-23.zip`, `GTFS-2023-10-01.zip`, `GTFS-2024-02-21.zip`.
+- **Host real de los ZIPs (CKAN/GCS):** `https://storage.googleapis.com/gtfs-estaticos/<archivo>.zip`
+- **Descarga diaria directa (portal GTFS-RT):** `https://gtfs.transmilenio.gov.co/GTFS.zip` (se actualiza a diario ~04:20 hora Bogotá).
+  - Snapshot actual usado por la app: `GTFS_20261216.zip` (`1,053` rutas compiladas).
+  - Históricos observados en GCS: `GTFS-2022-10-13.zip`, `GTFS-2022-11-23.zip`, `GTFS-2023-10-01.zip`, `GTFS-2024-02-21.zip`, `GTFS_20260929.zip`.
 
 > [!Note]
 > El ZIP oficial descomprimido pesa más de 620 MB (solo `stop_times.txt` supera los 575 MB con ~9.4 millones de filas). Por eso nunca se descarga directo en el teléfono: se compila _offline_ con [`build_gtfs_index.py`](scripts/README.md#2-build_gtfs_indexpy) a un índice compacto de ~1.2 MB (`transit_gtfs_index.json`).
@@ -69,7 +70,7 @@ Se revisaron durante la investigación y vale la pena tenerlas en el radar por s
 | Dato | Fuente oficial usada | Cuándo se actualiza |
 | :--- | :--- | :--- |
 | Estaciones TM, vagones 3D, troncales, paraderos SITP, zonas | `gis.transmilenio.gov.co` (ArcGIS REST) | En vivo desde la app, solo si cambia el _fingerprint_ |
-| Rutas, secuencias de paradas, vagón de abordaje, geometría de recorridos | `gtfs-estaticos` vía CKAN Bogotá | Compilado _offline_ en `transit_gtfs_index.json` |
-| Posición de buses en tiempo real | *(pendiente — fuente directa de TransMilenio)* | Por definir |
+| Rutas, secuencias de paradas, vagón de abordaje, geometría de recorridos | `gtfs.transmilenio.gov.co/GTFS.zip` / `gtfs-estaticos` | Compilado _offline_ en `transit_gtfs_index.json` |
+| Posición de buses y atrasos en tiempo real | `gtfs.transmilenio.gov.co` (`positions.pb`, `tripupdates.pb`) | Cada 26 s en vivo bajo demanda (ver [06-gtfs-realtime.md](06-gtfs-realtime.md)) |
 
 [siguiente: 02-arcgis-datasets.md ->](02-arcgis-datasets.md)

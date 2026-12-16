@@ -1,0 +1,708 @@
+package com.feraxhp.tlr.ui.components.map
+
+import kotlin.math.abs
+import kotlin.math.roundToInt
+import kotlin.time.ExperimentalTime
+import kotlin.time.Clock
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.fadeIn
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.CenterFocusStrong
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.DirectionsBus
+import androidx.compose.material.icons.rounded.MyLocation
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.GpsFixed
+import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.Route
+import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Button
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.material.icons.Icons
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+
+import com.feraxhp.tlr.transit.realtime.LiveFeedFreshness
+import com.feraxhp.tlr.transit.realtime.LiveBusFeedState
+import com.feraxhp.tlr.transit.realtime.LiveBusState
+import com.feraxhp.tlr.map.style.TransitZoneColors
+import com.feraxhp.tlr.utils.adjustContrast
+
+
+/**
+ * Compact freshness pill displaying when TransMilenio's official live positions were last
+ * published, with inline Pause/Resume and manual Refresh controls:
+ * - Green: `< 20 s` (En vivo)
+ * - Cyan: `20 s .. < 60 s` (Reciente)
+ * - Yellow: `1 min .. < 5 min` (Desactualizado)
+ * - Red: `>= 5 min` or connection error (No fiable / Sin señal)
+ * - Muted neutral while paused (`feedState.isPaused == true`), stopping automatic polling.
+ */
+@Composable
+fun LiveFeedFreshnessPill(
+    feedState: LiveBusFeedState,
+    onTogglePause: () -> Unit,
+    onRefreshClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    isOnline: Boolean = true,
+) {
+    val colorScheme    = MaterialTheme.colorScheme
+    val containerColor = colorScheme.surfaceContainerHigh
+    val isOffline      = !isOnline || (feedState.errorMessage != null)
+
+    val accentColor = remember(feedState.freshness, feedState.isPaused, isOffline, containerColor) {
+        when {
+            isOffline          -> Color.Red.adjustContrast(containerColor)
+            feedState.isPaused -> colorScheme.onSurfaceVariant
+            else               -> when (feedState.freshness) {
+                LiveFeedFreshness.LIVE       -> Color.Green.adjustContrast(containerColor)
+                LiveFeedFreshness.RECENT     -> Color.Cyan.adjustContrast(containerColor)
+                LiveFeedFreshness.STALE      -> Color.Yellow.adjustContrast(containerColor)
+                LiveFeedFreshness.UNRELIABLE -> Color.Red.adjustContrast(containerColor)
+                LiveFeedFreshness.LOADING,
+                LiveFeedFreshness.IDLE,
+                -> colorScheme.primary
+            }
+        }
+    }
+
+    val statusText = remember(
+        feedState.freshness,
+        feedState.isPaused,
+        feedState.ageSeconds,
+        feedState.buses.size,
+        feedState.errorMessage,
+        isOnline,
+    ) {
+        buildFreshnessPillLabel(feedState, isOnline)
+    }
+
+    AnimatedVisibility(
+        visible = feedState.isTrackingActive,
+        enter = fadeIn(),
+        exit = fadeOut(),
+        modifier = modifier,
+    ) {
+        Surface(
+            shape = CircleShape,
+            color = containerColor,
+            contentColor = colorScheme.onSurface,
+            shadowElevation = 4.dp,
+            tonalElevation = 2.dp,
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                modifier = Modifier.padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+            ) {
+                if (feedState.isLoading || feedState.isRefreshing) {
+                    CircularProgressIndicator(
+                        color = accentColor,
+                        strokeWidth = 2.dp,
+                        modifier = Modifier.size(12.dp),
+                    )
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(accentColor),
+                    )
+                }
+
+                Spacer(modifier = Modifier.width(2.dp))
+
+                Text(
+                    text = statusText,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = accentColor,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(end = 2.dp),
+                )
+
+                // Pause / Resume continuous polling toggle.
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .size(28.dp)
+                        .clip(CircleShape)
+                        .background(
+                            if (feedState.isPaused) {
+                                colorScheme.primaryContainer
+                            } else {
+                                colorScheme.surfaceContainerHighest
+                            },
+                        )
+                        .clickable(onClick = onTogglePause),
+                ) {
+                    Icon(
+                        imageVector = if (feedState.isPaused) {
+                            Icons.Rounded.PlayArrow
+                        } else {
+                            Icons.Rounded.Pause
+                        },
+                        contentDescription = if (feedState.isPaused) {
+                            "Reanudar rastreo en vivo"
+                        } else {
+                            "Pausar rastreo en vivo"
+                        },
+                        tint = if (feedState.isPaused) {
+                            colorScheme.onPrimaryContainer
+                        } else {
+                            colorScheme.onSurfaceVariant
+                        },
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+
+                // Single-shot manual refresh (also works while paused).
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .size(28.dp)
+                        .clip(CircleShape)
+                        .clickable(onClick = onRefreshClick),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Refresh,
+                        contentDescription = "Actualizar posiciones ahora",
+                        tint = colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Bottom Sheet navigation header shown when the user taps any live bus on the map or inside
+ * Active Journey mode, matching [RouteDetailHeader] and [ActiveJourneyHeader].
+ */
+@Composable
+internal fun LiveBusDetailHeader(
+    bus: LiveBusState,
+    onBack: () -> Unit,
+    onDismissSheet: () -> Unit,
+) {
+    val identity = remember(bus.label, bus.licensePlate, bus.vehicleId) {
+        buildList {
+            if (bus.label.isNotBlank()) add("Móvil ${bus.label}")
+            if (bus.licensePlate.isNotBlank()) add("Placa ${bus.licensePlate}")
+        }.joinToString(" · ").ifBlank { "Bus #${bus.vehicleId}" }
+    }
+
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 6.dp, end = 6.dp, bottom = 6.dp),
+    ) {
+        IconButton(
+            onClick = onBack,
+            modifier = Modifier.size(36.dp),
+        ) {
+            Icon(
+                imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                contentDescription = "Volver",
+            )
+        }
+
+        RouteColorPill(
+            shortName = bus.route.shortName,
+            colorHex = bus.route.colorHex,
+            compact = true,
+        )
+
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = bus.livery.displayName,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = identity,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+
+        IconButton(
+            onClick = onDismissSheet,
+            modifier = Modifier.size(36.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.KeyboardArrowDown,
+                contentDescription = "Ocultar panel",
+            )
+        }
+    }
+}
+
+/**
+ * Scrollable Bottom Sheet body showing the selected live bus's technical profile: real
+ * fleet livery, route destination, official vs estimated status, schedule adherence (`delay`),
+ * speed, GPS report age, next upcoming stop with ETA & distance, and quick map actions.
+ */
+@OptIn(ExperimentalLayoutApi::class, ExperimentalTime::class)
+@Composable
+internal fun LiveBusDetailBody(
+    bus: LiveBusState,
+    isPaused: Boolean,
+    isFollowed: Boolean,
+    onToggleFollow: (LiveBusState) -> Unit,
+    onCenterBus: (LiveBusState) -> Unit,
+    onOpenRoute: (String) -> Unit,
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    val bodyColor   = remember(bus.livery.bodyColorHex, colorScheme.primary) {
+        TransitZoneColors.parseHexColor(bus.livery.bodyColorHex, colorScheme.primary)
+    }
+
+    val nowSec       = Clock.System.now().epochSeconds
+    val reportAgeSec = if (bus.lastReportTimestampSeconds > 0L) {
+        (nowSec - bus.lastReportTimestampSeconds).coerceAtLeast(0L)
+    } else {
+        null
+    }
+
+    LazyColumn(
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+        modifier = Modifier.fillMaxSize(),
+    ) {
+        // 1. Real-world fleet & route overview card.
+        item(key = "bus_overview_card") {
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = colorScheme.surfaceContainer,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.padding(14.dp),
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(CircleShape)
+                                .background(bodyColor),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.DirectionsBus,
+                                contentDescription = null,
+                                tint = TransitZoneColors.contrastingInk(bodyColor),
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = bus.route.longName.ifBlank { "Ruta ${bus.route.shortName}" },
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = "${bus.route.agency.label} · ${bus.livery.displayName}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        val posLabel = when {
+                            isPaused              -> "Rastreo en pausa"
+                            !bus.isSnappedToRoute -> "Fuera de trazado (GPS)"
+                            bus.isPredicted       -> "Estimada (+${bus.predictedOffsetMeters.roundToInt()} m)"
+                            else                  -> "Posición oficial"
+                        }
+                        val posAccent = when {
+                            isPaused              -> colorScheme.onSurfaceVariant
+                            !bus.isSnappedToRoute -> Color.Yellow.adjustContrast(colorScheme.surfaceContainerHighest)
+                            bus.isPredicted       -> Color.Cyan.adjustContrast(colorScheme.surfaceContainerHighest)
+                            else                  -> Color.Green.adjustContrast(colorScheme.surfaceContainerHighest)
+                        }
+                        SmallInfoChip(
+                            icon = Icons.Rounded.GpsFixed,
+                            label = posLabel,
+                            containerColor = colorScheme.surfaceContainerHighest,
+                            contentColor = posAccent,
+                        )
+
+                        bus.delaySeconds?.let { delaySec ->
+                            val (delayLabel, delayColor) = formatScheduleAdherence(
+                                delaySeconds = delaySec,
+                                surfaceColor = colorScheme.surfaceContainerHighest,
+                            )
+                            SmallInfoChip(
+                                icon = Icons.Rounded.Schedule,
+                                label = delayLabel,
+                                containerColor = colorScheme.surfaceContainerHighest,
+                                contentColor = delayColor,
+                            )
+                        }
+
+                        val speedLabel = when {
+                            bus.speedMetersPerSecond == null -> "Calculando vel."
+                            bus.speedMetersPerSecond < 0.8   -> "Detenido"
+                            else                             -> "${(bus.speedMetersPerSecond * 3.6).roundToInt()} km/h"
+                        }
+                        SmallInfoChip(
+                            icon = Icons.Rounded.Speed,
+                            label = speedLabel,
+                            containerColor = colorScheme.surfaceContainerHighest,
+                            contentColor = colorScheme.onSurfaceVariant,
+                        )
+
+                        if (reportAgeSec != null) {
+                            SmallInfoChip(
+                                icon = null,
+                                label = "GPS hace ${formatCompactAge(reportAgeSec)}",
+                                containerColor = colorScheme.surfaceContainerHighest,
+                                contentColor = colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // 2. Bunching notice when 2+ buses on the same route are within 100 m.
+        if (bus.bunchingCount >= 2) {
+            item(key = "bus_bunching_alert") {
+                BunchingAlertBanner(
+                    bunchingCount = bus.bunchingCount,
+                    hasBusBehind = bus.hasBusBehind,
+                    trailingDistanceMeters = bus.trailingBusDistanceMeters,
+                )
+            }
+        }
+
+        // 3. Next upcoming stop & ETA card.
+        if (bus.nextStopName != null) {
+            item(key = "bus_next_stop_card") {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = colorScheme.primaryContainer.copy(alpha = 0.55f),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier.padding(14.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.DirectionsBus,
+                            contentDescription = null,
+                            tint = colorScheme.primary,
+                            modifier = Modifier.size(22.dp),
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Siguiente parada",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = colorScheme.onSurfaceVariant,
+                            )
+                            Text(
+                                text = bus.nextStopName,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            val etaText = buildList {
+                                bus.etaToNextStopSeconds?.let { add("Llegada aprox. ${formatEtaSeconds(it)}") }
+                                bus.distanceToNextStopMeters?.let { add(formatExactMeters(it)) }
+                            }.joinToString(" · ")
+                            if (etaText.isNotBlank()) {
+                                Spacer(modifier = Modifier.height(2.dp))
+                                Text(
+                                    text = etaText,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = colorScheme.primary,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 4. Technical metadata rows (móvil, placa, rumbo).
+        item(key = "bus_tech_specs_card") {
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = colorScheme.surfaceContainer,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.padding(14.dp),
+                ) {
+                    Text(
+                        text = "Ficha técnica",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = colorScheme.onSurfaceVariant,
+                    )
+                    if (bus.label.isNotBlank()) {
+                        TechSpecRow(label = "Móvil", value = bus.label)
+                    }
+                    if (bus.licensePlate.isNotBlank()) {
+                        TechSpecRow(label = "Placa", value = bus.licensePlate)
+                    }
+                    TechSpecRow(label = "ID sistema", value = bus.vehicleId)
+                    TechSpecRow(
+                        label = "Rumbo",
+                        value = "${bus.bearingDegrees.roundToInt()}° (${formatCardinalHeading(bus.bearingDegrees)})",
+                    )
+                }
+            }
+        }
+
+        // 5. Quick actions: Follow Bus toggle + center map / inspect full route.
+        item(key = "bus_actions_section") {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                if (isFollowed) {
+                    Button(
+                        onClick = { onToggleFollow(bus) },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.GpsFixed,
+                            contentDescription = null,
+                            modifier = Modifier.size(17.dp),
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "Siguiendo este bus · Soltar",
+                            style = MaterialTheme.typography.labelLarge,
+                        )
+                    }
+                } else {
+                    FilledTonalButton(
+                        onClick = { onToggleFollow(bus) },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.MyLocation,
+                            contentDescription = null,
+                            modifier = Modifier.size(17.dp),
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "Seguir este bus",
+                            style = MaterialTheme.typography.labelLarge,
+                        )
+                    }
+                }
+
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    FilledTonalButton(
+                        onClick = { onCenterBus(bus) },
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.CenterFocusStrong,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "Centrar",
+                            style = MaterialTheme.typography.labelLarge,
+                        )
+                    }
+
+                    OutlinedButton(
+                        onClick = { onOpenRoute(bus.route.id) },
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Route,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "Ver ruta",
+                            style = MaterialTheme.typography.labelLarge,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TechSpecRow(
+    label: String,
+    value: String,
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Text(
+            text = value,
+            style = MaterialTheme.typography.bodySmall,
+            fontWeight = FontWeight.Medium,
+            color = MaterialTheme.colorScheme.onSurface,
+        )
+    }
+}
+
+private fun formatCardinalHeading(bearingDegrees: Double): String {
+    val norm = ((bearingDegrees % 360.0) + 360.0) % 360.0
+    return when {
+        norm < 22.5 || norm >= 337.5 -> "Norte"
+        norm < 67.5                  -> "Noreste"
+        norm < 112.5                 -> "Este"
+        norm < 157.5                 -> "Sureste"
+        norm < 202.5                 -> "Sur"
+        norm < 247.5                 -> "Suroeste"
+        norm < 292.5                 -> "Oeste"
+        else                         -> "Noroeste"
+    }
+}
+
+private fun buildFreshnessPillLabel(
+    feedState: LiveBusFeedState,
+    isOnline: Boolean,
+): String {
+    val busCountSuffix = when (val n = feedState.buses.size) {
+        0    -> ""
+        1    -> " · 1 bus"
+        else -> " · $n buses"
+    }
+    if (!isOnline || (feedState.errorMessage != null)) {
+        val age = feedState.ageSeconds
+        return if (age != null) {
+            "Sin conexión · hace ${formatCompactAge(age)}$busCountSuffix"
+        } else {
+            "Sin conexión$busCountSuffix"
+        }
+    }
+    if (feedState.isPaused) {
+        val age = feedState.ageSeconds
+        return if (age != null) {
+            "En pausa · hace ${formatCompactAge(age)}$busCountSuffix"
+        } else {
+            "En pausa$busCountSuffix"
+        }
+    }
+    if (feedState.isLoading && (feedState.ageSeconds == null)) {
+        return "Buscando buses en vivo..."
+    }
+    val age     = feedState.ageSeconds ?: return "Sin señal oficial"
+    val ageText = formatCompactAge(age)
+    val prefix  = when (feedState.freshness) {
+        LiveFeedFreshness.LIVE       -> "En vivo · hace $ageText"
+        LiveFeedFreshness.RECENT     -> "Reciente · hace $ageText"
+        LiveFeedFreshness.STALE      -> "Desactualizado · hace $ageText"
+        LiveFeedFreshness.UNRELIABLE -> "No fiable · hace $ageText"
+        LiveFeedFreshness.LOADING    -> "Actualizando..."
+        LiveFeedFreshness.IDLE       -> ""
+    }
+    return prefix + busCountSuffix
+}
+
+internal fun formatScheduleAdherence(
+    delaySeconds: Int,
+    surfaceColor: Color,
+): Pair<String, Color> {
+    val absMin = (abs(delaySeconds) / 60.0).roundToInt()
+    return when {
+        abs(delaySeconds) < 60 -> "A tiempo" to Color.Green.adjustContrast(surfaceColor)
+        delaySeconds > 0       -> "+$absMin min atrasado" to (
+            if (absMin >= 5) Color.Red.adjustContrast(surfaceColor)
+            else Color.Yellow.adjustContrast(surfaceColor)
+            )
+        else                   -> "-$absMin min adelantado" to Color.Cyan.adjustContrast(surfaceColor)
+    }
+}
+
+internal fun formatCompactAge(seconds: Long): String = when {
+    seconds < 60L   -> "${seconds}s"
+    seconds < 3600L -> "${seconds / 60L} min"
+    else            -> "${seconds / 3600L} h"
+}
+
+internal fun formatEtaSeconds(seconds: Int): String = when {
+    seconds < 60 -> "< 1 min"
+    else         -> "${(seconds / 60.0).roundToInt()} min"
+}

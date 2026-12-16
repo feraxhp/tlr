@@ -68,8 +68,11 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
+import com.feraxhp.tlr.transit.realtime.LiveBusFeedState
+import com.feraxhp.tlr.transit.realtime.LiveBusState
 import com.feraxhp.tlr.transit.TransitSelectionState
 import com.feraxhp.tlr.transit.InspectedRouteStop
+import com.feraxhp.tlr.transit.ActiveJourneyStop
 import com.feraxhp.tlr.transit.PointSearchRole
 
 
@@ -90,12 +93,20 @@ private val SHEET_CORNER_RADIUS             = 24.dp
 @Composable
 fun TransitSelectionOverlay(
     selectionState: TransitSelectionState,
+    liveBusState: LiveBusFeedState,
     transferAccentColor: Color,
     originZoneColor: Color,
     sitpColor: Color,
     onTogglePinRoute: (String) -> Unit,
     onToggleShowAllRoutes: () -> Unit,
     onSelectJourney: (String) -> Unit,
+    onCloseActiveJourney: () -> Unit,
+    onSelectActiveJourneyLegRoute: (Int, String) -> Unit,
+    onFocusActiveJourneyStop: (ActiveJourneyStop) -> Unit,
+    onFocusLiveBus: (LiveBusState) -> Unit,
+    onCenterLiveBus: (LiveBusState) -> Unit,
+    onToggleFollowLiveBus: (LiveBusState) -> Unit,
+    onCloseLiveBusDetail: () -> Unit,
     onOpenRouteDetail: (String) -> Unit,
     onCloseRouteDetail: () -> Unit,
     onFocusRouteStop: (InspectedRouteStop) -> Unit,
@@ -117,11 +128,19 @@ fun TransitSelectionOverlay(
     onSheetHeightChanged: (Dp) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val selectedBus    = liveBusState.selectedBus
     val backEventState = rememberNavigationEventState(NavigationEventInfo.None)
     NavigationBackHandler(
         state = backEventState,
-        isBackEnabled = selectionState.isSheetVisible && (selectionState.inspectedRoute != null),
-        onBackCompleted = onCloseRouteDetail,
+        isBackEnabled = selectionState.isSheetVisible &&
+            ((selectedBus != null) || (selectionState.inspectedRoute != null) || (selectionState.activeJourney != null)),
+        onBackCompleted = {
+            when {
+                selectedBus != null                   -> onCloseLiveBusDetail()
+                selectionState.inspectedRoute != null -> onCloseRouteDetail()
+                else                                  -> onCloseActiveJourney()
+            }
+        },
     )
 
     LaunchedEffect(selectionState.hasSelection, selectionState.isSheetVisible) {
@@ -154,6 +173,7 @@ fun TransitSelectionOverlay(
         ) {
             ReopenSelectionSheetButton(
                 selectionState = selectionState,
+                selectedBus = selectedBus,
                 onShowSheet = onShowSheet,
                 onClearSelection = onClearSelection,
             )
@@ -173,6 +193,7 @@ fun TransitSelectionOverlay(
         ) {
             TransitSelectionSheet(
                 selectionState = selectionState,
+                liveBusState = liveBusState,
                 compactHeight = compactHeight,
                 halfHeight = halfHeight,
                 expandedHeight = expandedHeight,
@@ -182,6 +203,13 @@ fun TransitSelectionOverlay(
                 onTogglePinRoute = onTogglePinRoute,
                 onToggleShowAllRoutes = onToggleShowAllRoutes,
                 onSelectJourney = onSelectJourney,
+                onCloseActiveJourney = onCloseActiveJourney,
+                onSelectActiveJourneyLegRoute = onSelectActiveJourneyLegRoute,
+                onFocusActiveJourneyStop = onFocusActiveJourneyStop,
+                onFocusLiveBus = onFocusLiveBus,
+                onCenterLiveBus = onCenterLiveBus,
+                onToggleFollowLiveBus = onToggleFollowLiveBus,
+                onCloseLiveBusDetail = onCloseLiveBusDetail,
                 onOpenRouteDetail = onOpenRouteDetail,
                 onCloseRouteDetail = onCloseRouteDetail,
                 onFocusRouteStop = onFocusRouteStop,
@@ -208,11 +236,14 @@ fun TransitSelectionOverlay(
 @Composable
 private fun ReopenSelectionSheetButton(
     selectionState: TransitSelectionState,
+    selectedBus: LiveBusState?,
     onShowSheet: () -> Unit,
     onClearSelection: () -> Unit,
 ) {
     val colorScheme = MaterialTheme.colorScheme
-    val summary     = remember(selectionState) { buildCollapsedSummary(selectionState) }
+    val summary     = remember(selectionState, selectedBus) {
+        buildCollapsedSummary(selectionState, selectedBus)
+    }
 
     Surface(
         shape = CircleShape,
@@ -264,6 +295,7 @@ private fun ReopenSelectionSheetButton(
 @Composable
 private fun TransitSelectionSheet(
     selectionState: TransitSelectionState,
+    liveBusState: LiveBusFeedState,
     compactHeight: Dp,
     halfHeight: Dp,
     expandedHeight: Dp,
@@ -273,6 +305,13 @@ private fun TransitSelectionSheet(
     onTogglePinRoute: (String) -> Unit,
     onToggleShowAllRoutes: () -> Unit,
     onSelectJourney: (String) -> Unit,
+    onCloseActiveJourney: () -> Unit,
+    onSelectActiveJourneyLegRoute: (Int, String) -> Unit,
+    onFocusActiveJourneyStop: (ActiveJourneyStop) -> Unit,
+    onFocusLiveBus: (LiveBusState) -> Unit,
+    onCenterLiveBus: (LiveBusState) -> Unit,
+    onToggleFollowLiveBus: (LiveBusState) -> Unit,
+    onCloseLiveBusDetail: () -> Unit,
     onOpenRouteDetail: (String) -> Unit,
     onCloseRouteDetail: () -> Unit,
     onFocusRouteStop: (InspectedRouteStop) -> Unit,
@@ -368,13 +407,54 @@ private fun TransitSelectionSheet(
         onFocusRouteStop(stop)
     }
 
+    fun focusActiveStopAndRevealMap(stop: ActiveJourneyStop) {
+        if (sheetHeightPx.value > halfPx + 24f) {
+            onSheetHeightChanged(halfHeight)
+            coroutineScope.launch {
+                sheetHeightPx.animateTo(
+                    targetValue = halfPx,
+                    animationSpec = spring(stiffness = 440f, dampingRatio = 0.86f),
+                )
+            }
+        }
+        onFocusActiveJourneyStop(stop)
+    }
+
+    fun focusLiveBusAndRevealMap(bus: LiveBusState) {
+        if (sheetHeightPx.value > halfPx + 24f) {
+            onSheetHeightChanged(halfHeight)
+            coroutineScope.launch {
+                sheetHeightPx.animateTo(
+                    targetValue = halfPx,
+                    animationSpec = spring(stiffness = 440f, dampingRatio = 0.86f),
+                )
+            }
+        }
+        onFocusLiveBus(bus)
+    }
+
+    fun centerLiveBusAndRevealMap(bus: LiveBusState) {
+        if (sheetHeightPx.value > halfPx + 24f) {
+            onSheetHeightChanged(halfHeight)
+            coroutineScope.launch {
+                sheetHeightPx.animateTo(
+                    targetValue = halfPx,
+                    animationSpec = spring(stiffness = 440f, dampingRatio = 0.86f),
+                )
+            }
+        }
+        onCenterLiveBus(bus)
+    }
+
     val handleDragState = rememberDraggableState { deltaY ->
         coroutineScope.launch {
             sheetHeightPx.snapTo((sheetHeightPx.value - deltaY).coerceIn(0f, expandedPx))
         }
     }
 
+    val selectedBus     = liveBusState.selectedBus
     val inspectedRoute  = selectionState.inspectedRoute
+    val activeJourney   = selectionState.activeJourney
     val singleStop      = selectionState.selectedStops.singleOrNull()
     val currentHeightDp = with(density) { sheetHeightPx.value.coerceAtLeast(0f).toDp() }
 
@@ -416,10 +496,23 @@ private fun TransitSelectionSheet(
                 )
             }
 
-            if (inspectedRoute != null) {
+            if (selectedBus != null) {
+                LiveBusDetailHeader(
+                    bus = selectedBus,
+                    onBack = onCloseLiveBusDetail,
+                    onDismissSheet = onDismissSheet,
+                )
+            } else if (inspectedRoute != null) {
                 RouteDetailHeader(
                     detail = inspectedRoute,
                     onBack = onCloseRouteDetail,
+                    onDismissSheet = onDismissSheet,
+                )
+            } else if (activeJourney != null) {
+                ActiveJourneyHeader(
+                    detail = activeJourney,
+                    liveBusState = liveBusState,
+                    onBack = onCloseActiveJourney,
                     onDismissSheet = onDismissSheet,
                 )
             } else {
@@ -489,41 +582,77 @@ private fun TransitSelectionSheet(
 
             HorizontalDivider(color = colorScheme.outlineVariant.copy(alpha = 0.5f))
 
+            val sheetModeKey = when {
+                selectedBus != null    -> "bus:${selectedBus.vehicleId}"
+                inspectedRoute != null -> "detail:${inspectedRoute.route.id}"
+                activeJourney != null  -> "active:${activeJourney.id}"
+                else                   -> "overview"
+            }
+
             AnimatedContent(
-                targetState = inspectedRoute,
+                targetState = sheetModeKey,
                 transitionSpec = {
                     fadeIn(animationSpec = tween(160)) togetherWith fadeOut(animationSpec = tween(120))
                 },
                 label = "sheet_content_transition",
                 modifier = Modifier.fillMaxSize(),
-            ) { activeDetail ->
-                if (activeDetail != null) {
-                    RouteDetailBody(
-                        detail = activeDetail,
-                        transferAccentColor = transferAccentColor,
-                        onFocusStop = ::focusRouteStopAndRevealMap,
-                        onToggleStopSelection = onToggleStopPreservingInspection,
-                    )
-                } else {
-                    SelectionOverviewBody(
-                        selectionState = selectionState,
-                        transferAccentColor = transferAccentColor,
-                        originZoneColor = originZoneColor,
-                        sitpColor = sitpColor,
-                        onTogglePinRoute = onTogglePinRoute,
-                        onToggleShowAllRoutes = onToggleShowAllRoutes,
-                        onSelectJourney = onSelectJourney,
-                        onOpenRouteDetail = onOpenRouteDetail,
-                        onClearPinnedRoutes = onClearPinnedRoutes,
-                        onRemoveStop = onRemoveStop,
-                        onReorderStop = onReorderStop,
-                        onSitpDestinationRadiusChange = onSitpDestinationRadiusChange,
-                        onUseMyLocationAsOrigin = onUseMyLocationAsOrigin,
-                        onPickPointOnMap = onPickPointOnMap,
-                        onClearPoint = onClearPoint,
-                        onOriginPointRadiusChange = onOriginPointRadiusChange,
-                        onDestinationPointRadiusChange = onDestinationPointRadiusChange,
-                    )
+            ) { mode ->
+                when {
+                    mode.startsWith("bus:") && (selectedBus != null) -> {
+                        LiveBusDetailBody(
+                            bus = selectedBus,
+                            isPaused = liveBusState.isPaused,
+                            isFollowed = selectedBus.vehicleId == liveBusState.followedVehicleId,
+                            onToggleFollow = onToggleFollowLiveBus,
+                            onCenterBus = ::centerLiveBusAndRevealMap,
+                            onOpenRoute = { routeId ->
+                                onCloseLiveBusDetail()
+                                onOpenRouteDetail(routeId)
+                            },
+                        )
+                    }
+                    mode.startsWith("detail:") && (inspectedRoute != null) -> {
+                        RouteDetailBody(
+                            detail = inspectedRoute,
+                            transferAccentColor = transferAccentColor,
+                            onFocusStop = ::focusRouteStopAndRevealMap,
+                            onToggleStopSelection = onToggleStopPreservingInspection,
+                        )
+                    }
+                    mode.startsWith("active:") && (activeJourney != null) -> {
+                        ActiveJourneyBody(
+                            detail = activeJourney,
+                            liveBusState = liveBusState,
+                            transferAccentColor = transferAccentColor,
+                            onSelectLegRoute = onSelectActiveJourneyLegRoute,
+                            onOpenRouteDetail = onOpenRouteDetail,
+                            onFocusStop = ::focusActiveStopAndRevealMap,
+                            onFocusBus = ::focusLiveBusAndRevealMap,
+                        )
+                    }
+                    else -> {
+                        SelectionOverviewBody(
+                            selectionState = selectionState,
+                            liveBusState = liveBusState,
+                            transferAccentColor = transferAccentColor,
+                            originZoneColor = originZoneColor,
+                            sitpColor = sitpColor,
+                            onTogglePinRoute = onTogglePinRoute,
+                            onToggleShowAllRoutes = onToggleShowAllRoutes,
+                            onSelectJourney = onSelectJourney,
+                            onOpenRouteDetail = onOpenRouteDetail,
+                            onFocusLiveBus = ::focusLiveBusAndRevealMap,
+                            onClearPinnedRoutes = onClearPinnedRoutes,
+                            onRemoveStop = onRemoveStop,
+                            onReorderStop = onReorderStop,
+                            onSitpDestinationRadiusChange = onSitpDestinationRadiusChange,
+                            onUseMyLocationAsOrigin = onUseMyLocationAsOrigin,
+                            onPickPointOnMap = onPickPointOnMap,
+                            onClearPoint = onClearPoint,
+                            onOriginPointRadiusChange = onOriginPointRadiusChange,
+                            onDestinationPointRadiusChange = onDestinationPointRadiusChange,
+                        )
+                    }
                 }
             }
         }
@@ -533,6 +662,7 @@ private fun TransitSelectionSheet(
 @Composable
 private fun SelectionOverviewBody(
     selectionState: TransitSelectionState,
+    liveBusState: LiveBusFeedState,
     transferAccentColor: Color,
     originZoneColor: Color,
     sitpColor: Color,
@@ -540,6 +670,7 @@ private fun SelectionOverviewBody(
     onToggleShowAllRoutes: () -> Unit,
     onSelectJourney: (String) -> Unit,
     onOpenRouteDetail: (String) -> Unit,
+    onFocusLiveBus: (LiveBusState) -> Unit,
     onClearPinnedRoutes: () -> Unit,
     onRemoveStop: (String) -> Unit,
     onReorderStop: (Int, Int) -> Unit,
@@ -622,6 +753,16 @@ private fun SelectionOverviewBody(
                     PinnedRoutesBanner(
                         pinnedCount = selectionState.pinnedRouteIds.size,
                         onClearPinnedRoutes = onClearPinnedRoutes,
+                    )
+                }
+            }
+
+            val upcomingArrival = liveBusState.upcomingBoardingArrival
+            if ((upcomingArrival != null) && (upcomingArrival.boardingStopKey == singleStop.stopKey)) {
+                item(key = "single_stop_next_bus_${upcomingArrival.bus.vehicleId}") {
+                    UpcomingBoardingBusCard(
+                        arrival = upcomingArrival,
+                        onClick = onFocusLiveBus,
                     )
                 }
             }
@@ -793,6 +934,7 @@ private fun LazyListScope.journeyResultsSection(
             TransferHubCard(
                 group = hubGroup,
                 isActiveOnMap = hubGroup.id in selectionState.activeJourneyIds,
+                isExplicitPick = hubGroup.id in selectionState.selectedJourneyIds,
                 transferAccentColor = transferAccentColor,
                 onCardClick = { onSelectJourney(hubGroup.id) },
                 onPillClick = onOpenRouteDetail,

@@ -1,5 +1,6 @@
 package com.feraxhp.tlr.viewModel
 
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.asStateFlow
@@ -8,6 +9,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 
@@ -18,6 +20,12 @@ import androidx.lifecycle.ViewModel
 
 import co.touchlab.kermit.Logger
 
+import com.feraxhp.tlr.transit.realtime.TransitRealtimePreferences
+import com.feraxhp.tlr.transit.realtime.KtorTransitRealtimeApi
+import com.feraxhp.tlr.transit.realtime.LiveBusGeoJsonBundle
+import com.feraxhp.tlr.transit.realtime.LiveBusCoordinator
+import com.feraxhp.tlr.transit.realtime.TransitRealtimeApi
+import com.feraxhp.tlr.transit.realtime.LiveBusFeedState
 import com.feraxhp.tlr.transit.data.entities.SitpStopEntity
 import com.feraxhp.tlr.transit.DEFAULT_POINT_RADIUS_METERS
 import com.feraxhp.tlr.transit.loadBundledTransitRouteIndex
@@ -77,29 +85,33 @@ data class MapSearchResults(
 }
 
 private data class SelectionInput(
-    val selectedStopKeys: List<String>      = emptyList(),
-    val pinnedRouteIds: Set<String>         = emptySet(),
-    val showAllSingleStopRoutes: Boolean    = false,
-    val selectedJourneyIds: Set<String>     = emptySet(),
-    val inspectedRouteId: String?           = null,
-    val sitpDestinationRadiusMeters: Int    = 0,
-    val pointSearchActive: Boolean          = false,
-    val originPoint: PointAnchor?           = null,
-    val destinationPoint: PointAnchor?      = null,
-    val originRadiusMeters: Int             = DEFAULT_POINT_RADIUS_METERS,
-    val destinationRadiusMeters: Int        = DEFAULT_POINT_RADIUS_METERS,
-    val activePickingRole: PointSearchRole? = null,
-    val usesMyLocationForOrigin: Boolean    = false,
-    val isSheetDismissed: Boolean           = false,
+    val selectedStopKeys: List<String>           = emptyList(),
+    val pinnedRouteIds: Set<String>              = emptySet(),
+    val showAllSingleStopRoutes: Boolean         = false,
+    val selectedJourneyIds: Set<String>          = emptySet(),
+    val activeJourneyId: String?                 = null,
+    val activeJourneyLegRoutes: Map<Int, String> = emptyMap(),
+    val inspectedRouteId: String?                = null,
+    val sitpDestinationRadiusMeters: Int         = 0,
+    val pointSearchActive: Boolean               = false,
+    val originPoint: PointAnchor?                = null,
+    val destinationPoint: PointAnchor?           = null,
+    val originRadiusMeters: Int                  = DEFAULT_POINT_RADIUS_METERS,
+    val destinationRadiusMeters: Int             = DEFAULT_POINT_RADIUS_METERS,
+    val activePickingRole: PointSearchRole?      = null,
+    val usesMyLocationForOrigin: Boolean         = false,
+    val isSheetDismissed: Boolean                = false,
 )
 
 /**
  * Activity-scoped ViewModel managing Bogotá transit station synchronization, directional
- * multi-station and route selection state, paired transfer journey computation, live search,
- * SITP/trunk layer visibility, and GeoJSON serialization for the MapLibre overlay layers.
+ * multi-station and route selection state, paired transfer journey computation, live GTFS-RT
+ * bus tracking, live search, SITP/trunk layer visibility, and GeoJSON serialization.
  */
 class MapVM(
     private val repository: TransitRepository,
+    realtimeApi: TransitRealtimeApi = KtorTransitRealtimeApi(),
+    realtimePreferences: TransitRealtimePreferences = TransitRealtimePreferences(),
 ) : ViewModel() {
     val syncState: StateFlow<TransitSyncState> = repository.syncState
 
@@ -209,6 +221,8 @@ class MapVM(
             routeIndex = routeIndex,
             sitpDestinationRadiusMeters = input.sitpDestinationRadiusMeters,
             pointSearchInput = pointInput,
+            activeJourneyId = input.activeJourneyId,
+            activeJourneyLegRouteOverrides = input.activeJourneyLegRoutes,
         )
     }
         .flowOn(Dispatchers.Default)
@@ -217,6 +231,55 @@ class MapVM(
             started = SharingStarted.WhileSubscribed(5_000),
             initialValue = TransitSelectionState(),
         )
+
+    private val trackedLiveRouteIds: StateFlow<Set<String>> = selectionState
+        .map { it.liveTrackedRouteIds }
+        .distinctUntilChanged()
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000),
+            initialValue = emptySet(),
+        )
+
+    private val isActiveJourneyOpen: StateFlow<Boolean> = selectionState
+        .map { it.activeJourney != null }
+        .distinctUntilChanged()
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000),
+            initialValue = false,
+        )
+
+    private val boardingStopTarget: StateFlow<Pair<String, String>?> = selectionState
+        .map { state ->
+            val firstLeg = state.activeJourney?.legs?.firstOrNull()
+            if (firstLeg != null) {
+                firstLeg.fromStopKey to firstLeg.fromStopName
+            } else {
+                state.selectedStops.firstOrNull()?.let { it.stopKey to it.name }
+            }
+        }
+        .distinctUntilChanged()
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000),
+            initialValue = null,
+        )
+
+    private val liveBusCoordinator = LiveBusCoordinator(
+        scope = viewModelScope,
+        api = realtimeApi,
+        preferences = realtimePreferences,
+        routeIndexFlow = _routeIndex,
+        stopDirectoryFlow = stopDirectory,
+        trackedRouteIdsFlow = trackedLiveRouteIds,
+        isActiveJourneyFlow = isActiveJourneyOpen,
+        boardingStopFlow = boardingStopTarget,
+        userLocationFlow = _userLocation.asStateFlow(),
+    )
+
+    val liveBusState: StateFlow<LiveBusFeedState> = liveBusCoordinator.feedState
+    val liveBusGeoJson: StateFlow<LiveBusGeoJsonBundle> = liveBusCoordinator.geoJsonBundle
 
     val selectionGeoJson: StateFlow<SelectionGeoJsonBundle> = combine(
         selectionState,
@@ -415,6 +478,8 @@ class MapVM(
                     pinnedRouteIds = emptySet(),
                     showAllSingleStopRoutes = false,
                     selectedJourneyIds = emptySet(),
+                    activeJourneyId = null,
+                    activeJourneyLegRoutes = emptyMap(),
                     inspectedRouteId = null,
                     pointSearchActive = true,
                     originPoint = anchor,
@@ -428,6 +493,8 @@ class MapVM(
                     pinnedRouteIds = emptySet(),
                     showAllSingleStopRoutes = false,
                     selectedJourneyIds = emptySet(),
+                    activeJourneyId = null,
+                    activeJourneyLegRoutes = emptyMap(),
                     inspectedRouteId = null,
                     pointSearchActive = true,
                     destinationPoint = anchor,
@@ -453,6 +520,8 @@ class MapVM(
                 pinnedRouteIds = emptySet(),
                 showAllSingleStopRoutes = false,
                 selectedJourneyIds = emptySet(),
+                activeJourneyId = null,
+                activeJourneyLegRoutes = emptyMap(),
                 inspectedRouteId = null,
                 pointSearchActive = true,
                 originPoint = null,
@@ -495,12 +564,16 @@ class MapVM(
                     usesMyLocationForOrigin = false,
                     activePickingRole = PointSearchRole.ORIGIN,
                     selectedJourneyIds = emptySet(),
+                    activeJourneyId = null,
+                    activeJourneyLegRoutes = emptyMap(),
                     inspectedRouteId = null,
                 )
                 PointSearchRole.DESTINATION -> current.copy(
                     destinationPoint = null,
                     activePickingRole = PointSearchRole.DESTINATION,
                     selectedJourneyIds = emptySet(),
+                    activeJourneyId = null,
+                    activeJourneyLegRoutes = emptyMap(),
                     inspectedRouteId = null,
                 )
             }
@@ -551,6 +624,8 @@ class MapVM(
                 destinationRadiusMeters = current.originRadiusMeters,
                 usesMyLocationForOrigin = false,
                 selectedJourneyIds = emptySet(),
+                activeJourneyId = null,
+                activeJourneyLegRoutes = emptyMap(),
                 inspectedRouteId = null,
             )
         }
@@ -581,6 +656,8 @@ class MapVM(
                     pinnedRouteIds = emptySet(),
                     showAllSingleStopRoutes = false,
                     selectedJourneyIds = emptySet(),
+                    activeJourneyId = null,
+                    activeJourneyLegRoutes = emptyMap(),
                     inspectedRouteId = null,
                     isSheetDismissed = remaining.isNotEmpty() && current.isSheetDismissed,
                 )
@@ -592,6 +669,8 @@ class MapVM(
                     pinnedRouteIds = emptySet(),
                     showAllSingleStopRoutes = false,
                     selectedJourneyIds = emptySet(),
+                    activeJourneyId = null,
+                    activeJourneyLegRoutes = emptyMap(),
                     inspectedRouteId = null,
                     isSheetDismissed = false,
                 )
@@ -607,6 +686,8 @@ class MapVM(
                 pinnedRouteIds = emptySet(),
                 showAllSingleStopRoutes = false,
                 selectedJourneyIds = emptySet(),
+                activeJourneyId = null,
+                activeJourneyLegRoutes = emptyMap(),
                 inspectedRouteId = null,
                 isSheetDismissed = remaining.isNotEmpty() && current.isSheetDismissed,
             )
@@ -623,6 +704,8 @@ class MapVM(
             current.copy(
                 selectedStopKeys = current.selectedStopKeys.reversed(),
                 selectedJourneyIds = emptySet(),
+                activeJourneyId = null,
+                activeJourneyLegRoutes = emptyMap(),
                 inspectedRouteId = null,
             )
         }
@@ -643,6 +726,8 @@ class MapVM(
             current.copy(
                 selectedStopKeys = updated,
                 selectedJourneyIds = emptySet(),
+                activeJourneyId = null,
+                activeJourneyLegRoutes = emptyMap(),
                 inspectedRouteId = null,
             )
         }
@@ -667,6 +752,8 @@ class MapVM(
                 pinnedRouteIds = emptySet(),
                 showAllSingleStopRoutes = false,
                 selectedJourneyIds = emptySet(),
+                activeJourneyId = null,
+                activeJourneyLegRoutes = emptyMap(),
             )
         }
     }
@@ -720,21 +807,96 @@ class MapVM(
     }
 
     /**
-     * Focuses a specific direct or grouped transfer hub card on the map (or returns to the
-     * Option A default when tapping the already-focused card).
+     * Two-step journey selection:
+     * - 1st tap: isolates and zooms to [journeyId] on the map for preview.
+     * - 2nd tap on the already-highlighted card: commits [journeyId] as the Active Journey,
+     *   navigating the Bottom Sheet into step-by-step ride mode and tracking its live buses.
      */
     fun selectJourney(journeyId: String) {
         _selectionInput.update { current ->
-            val next = if (current.selectedJourneyIds == setOf(journeyId)) {
-                emptySet()
+            if (current.selectedJourneyIds == setOf(journeyId)) {
+                current.copy(
+                    activeJourneyId = journeyId,
+                    activeJourneyLegRoutes = emptyMap(),
+                    isSheetDismissed = false,
+                )
             } else {
-                setOf(journeyId)
+                current.copy(
+                    selectedJourneyIds = setOf(journeyId),
+                    activeJourneyId = null,
+                    activeJourneyLegRoutes = emptyMap(),
+                    isSheetDismissed = false,
+                )
             }
+        }
+    }
+
+    /**
+     * Exits Active Journey mode and returns to the journey comparison list while keeping
+     * the journey highlighted on the map.
+     */
+    fun closeActiveJourney() {
+        _selectionInput.update { current ->
+            if (current.activeJourneyId == null) {
+                current
+            } else {
+                current.copy(
+                    activeJourneyId = null,
+                    activeJourneyLegRoutes = emptyMap(),
+                )
+            }
+        }
+    }
+
+    /**
+     * Switches the chosen bus route for a specific transfer leg inside Active Journey mode.
+     */
+    fun selectActiveJourneyLegRoute(legIndex: Int, routeId: String) {
+        _selectionInput.update { current ->
+            if (current.activeJourneyId == null) return@update current
             current.copy(
-                selectedJourneyIds = next,
-                isSheetDismissed = false,
+                activeJourneyLegRoutes = current.activeJourneyLegRoutes + (legIndex to routeId),
             )
         }
+    }
+
+    fun setRealtimePollingActive(isForeground: Boolean) {
+        liveBusCoordinator.setForegroundActive(isForeground)
+    }
+
+    fun toggleRealtimePaused() {
+        liveBusCoordinator.togglePaused()
+    }
+
+    fun selectLiveBus(vehicleId: String) {
+        liveBusCoordinator.selectVehicle(vehicleId)
+        _selectionInput.update { current ->
+            if (!current.isSheetDismissed) current else current.copy(isSheetDismissed = false)
+        }
+    }
+
+    fun clearSelectedLiveBus() {
+        liveBusCoordinator.selectVehicle(null)
+    }
+
+    fun toggleFollowLiveBus(vehicleId: String) {
+        liveBusCoordinator.toggleFollowVehicle(vehicleId)
+    }
+
+    fun followLiveBus(vehicleId: String) {
+        liveBusCoordinator.followVehicle(vehicleId)
+    }
+
+    fun stopFollowingLiveBus() {
+        liveBusCoordinator.stopFollowingVehicle()
+    }
+
+    fun dismissBoardedBusSuggestion(vehicleId: String) {
+        liveBusCoordinator.dismissBoardedSuggestion(vehicleId)
+    }
+
+    fun refreshLiveBusesNow() {
+        liveBusCoordinator.refreshNow()
     }
 
     fun clearPinnedRoutes() {
@@ -743,6 +905,8 @@ class MapVM(
                 pinnedRouteIds = emptySet(),
                 showAllSingleStopRoutes = false,
                 selectedJourneyIds = emptySet(),
+                activeJourneyId = null,
+                activeJourneyLegRoutes = emptyMap(),
             )
         }
     }
@@ -756,6 +920,7 @@ class MapVM(
             val hasAny = current.selectedStopKeys.isNotEmpty() ||
                 current.pinnedRouteIds.isNotEmpty() ||
                 (current.inspectedRouteId != null) ||
+                (current.activeJourneyId != null) ||
                 current.pointSearchActive
             if (!hasAny) current else current.copy(isSheetDismissed = true)
         }
@@ -782,6 +947,7 @@ class MapVM(
     }
 
     override fun onCleared() {
+        liveBusCoordinator.close()
         repository.close()
     }
 }

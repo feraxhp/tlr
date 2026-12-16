@@ -120,7 +120,14 @@ internal fun DirectJourneyCard(
                 }
             }
 
-            if (isActiveOnMap) {
+            if (isExplicitPick) {
+                SmallInfoChip(
+                    icon = Icons.Rounded.CheckCircle,
+                    label = "Usar viaje",
+                    containerColor = colorScheme.primary,
+                    contentColor = colorScheme.onPrimary,
+                )
+            } else if (isActiveOnMap) {
                 Icon(
                     imageVector = Icons.Rounded.CheckCircle,
                     contentDescription = "Visible en el mapa",
@@ -141,6 +148,7 @@ internal fun DirectJourneyCard(
 internal fun TransferHubCard(
     group: TransferHubGroup,
     isActiveOnMap: Boolean,
+    isExplicitPick: Boolean,
     transferAccentColor: Color,
     onCardClick: () -> Unit,
     onPillClick: (String) -> Unit,
@@ -198,11 +206,18 @@ internal fun TransferHubCard(
                     )
                 }
 
-                if (isActiveOnMap) {
+                if (isExplicitPick) {
+                    SmallInfoChip(
+                        icon = Icons.Rounded.CheckCircle,
+                        label = "Usar viaje",
+                        containerColor = colorScheme.primary,
+                        contentColor = colorScheme.onPrimary,
+                    )
+                } else if (isActiveOnMap) {
                     SmallInfoChip(
                         icon = Icons.Rounded.CheckCircle,
                         label = "En el mapa",
-                        containerColor = colorScheme.primary,
+                        containerColor = colorScheme.primary.copy(alpha = 0.78f),
                         contentColor = colorScheme.onPrimary,
                     )
                 }

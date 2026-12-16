@@ -7,7 +7,7 @@ Key guarantees:
 - Picks the primary shape and the FULL-LENGTH trip per route (never a short-turn pull-out).
 - Normalizes stop keys to match ArcGIS (`tm:<stationNumber>` and `sitp:<CENEFA>`).
 - Applies `TM_ALIASES` for GTFS parent_station IDs that differ from ArcGIS `numero_estacion`.
-- Simplifies shapes with iterative Douglas-Peucker (~20 m) and Google Encoded Polyline (1e5).
+- Simplifies shapes with iterative Douglas-Peucker (~2.2 m) and Google Encoded Polyline (1e5).
 """
 
 from __future__ import annotations
@@ -175,7 +175,7 @@ def build_index(
     gtfs_zip_path: Path,
     out_json_path: Path,
     version_override: str | None = None,
-    simplify_eps: float = 0.00018,
+    simplify_eps: float = 0.00002,
 ) -> None:
     with zipfile.ZipFile(gtfs_zip_path) as z:
         version = detect_version(gtfs_zip_path, z, version_override)
@@ -393,8 +393,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--eps",
         type=float,
-        default=0.00018,
-        help="Douglas-Peucker simplification epsilon in degrees (default: 0.00018 ~= 20 m in Bogota).",
+        default=0.00002,
+        help="Douglas-Peucker simplification epsilon in degrees (default: 0.00002 ~= 2.2 m in Bogota).",
     )
     return parser.parse_args()
 

@@ -41,8 +41,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 
-import com.feraxhp.tlr.map.style.TransitZoneColors
+import com.feraxhp.tlr.transit.realtime.LiveBusState
 import com.feraxhp.tlr.transit.TransitSelectionState
+import com.feraxhp.tlr.map.style.TransitZoneColors
 import com.feraxhp.tlr.transit.SelectedStop
 import com.feraxhp.tlr.transit.TransitRoute
 
@@ -472,9 +473,19 @@ internal fun formatExactMeters(meters: Double): String {
     return "$km.$dec km"
 }
 
-internal fun buildCollapsedSummary(state: TransitSelectionState): String {
+internal fun buildCollapsedSummary(
+    state: TransitSelectionState,
+    selectedBus: LiveBusState? = null,
+): String {
+    selectedBus?.let { bus ->
+        val id = bus.label.ifBlank { bus.licensePlate }.ifBlank { "#${bus.vehicleId}" }
+        return "Bus ${bus.route.shortName} · $id"
+    }
     state.inspectedRoute?.let { detail ->
         return "Ruta ${detail.route.shortName} · ${detail.route.longName}"
+    }
+    state.activeJourney?.let { journey ->
+        return journey.title
     }
     if (state.pointSearch.isActive) {
         val pt = state.pointSearch

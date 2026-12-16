@@ -185,6 +185,8 @@ actual fun rememberUserLocationController(): UserLocationController {
                 latitude = loc.latitude,
                 longitude = loc.longitude,
                 accuracyMeters = if (loc.hasAccuracy()) loc.accuracy else null,
+                speedMetersPerSecond = if (loc.hasSpeed()) loc.speed else null,
+                bearingDegrees = if (loc.hasBearing()) loc.bearing else null,
             )
         }
     } else {

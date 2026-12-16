@@ -25,6 +25,8 @@ object TransitSelectionEngine {
         routeIndex: TransitRouteIndex,
         sitpDestinationRadiusMeters: Int = 0,
         pointSearchInput: PointSearchInput? = null,
+        activeJourneyId: String? = null,
+        activeJourneyLegRouteOverrides: Map<Int, String> = emptyMap(),
     ): TransitSelectionState {
         val isReady       = routeIndex.routes.isNotEmpty()
         val selectedStops = selectedStopKeys.mapNotNull(directory::resolveStop)
@@ -84,11 +86,36 @@ object TransitSelectionEngine {
             )
         }
 
+        val activeJourneyResult = if (activeJourneyId != null) {
+            ActiveJourneyBuilder.build(
+                activeJourneyId = activeJourneyId,
+                legRouteOverrides = activeJourneyLegRouteOverrides,
+                directJourneys = baseState.directJourneys,
+                transferHubGroups = baseState.transferHubGroups,
+                directory = directory,
+            )
+        } else {
+            null
+        }
+
+        val stateWithActiveJourney = if (activeJourneyResult != null) {
+            baseState.copy(
+                activeJourney = activeJourneyResult.detail,
+                selectedJourneyIds = setOf(activeJourneyResult.detail.id),
+                activeJourneyIds = setOf(activeJourneyResult.detail.id),
+                activeSegments = activeJourneyResult.segments,
+                transferStopKeys = activeJourneyResult.transferStopKeys,
+                highlightedStopKeys = activeJourneyResult.highlightedStopKeys,
+            )
+        } else {
+            baseState
+        }
+
         val resolvedState = if (inspected != null) {
             val detail = buildInspectedRouteDetail(
                 route = inspected,
                 selectedStopKeys = selectedKeySet,
-                transferStopKeys = baseState.transferStopKeys,
+                transferStopKeys = stateWithActiveJourney.transferStopKeys,
                 directory = directory,
             )
             val inspectedSegment = ActiveRouteSegment(
@@ -98,13 +125,13 @@ object TransitSelectionEngine {
                 stopKeys = inspected.stops.map { it.stopKey },
                 isPrimary = true,
             )
-            baseState.copy(
+            stateWithActiveJourney.copy(
                 inspectedRoute = detail,
                 activeSegments = listOf(inspectedSegment),
                 highlightedStopKeys = inspected.stopKeySet,
             )
         } else {
-            baseState
+            stateWithActiveJourney
         }
 
         val cameraBounds = computeCameraBounds(
@@ -591,6 +618,12 @@ object TransitSelectionEngine {
         // coordinates themselves still update immediately for on-demand "Centrar ruta" framing.
         val key = when {
             state.inspectedRoute != null -> "detail:${state.inspectedRoute.route.id}"
+            state.activeJourney != null  -> buildString {
+                append("active_journey:")
+                append(state.activeJourney.id)
+                append('|')
+                append(state.activeJourney.activeRouteIds.sorted().joinToString(","))
+            }
             state.pointSearch.isActive -> buildString {
                 append("pt:")
                 append(anchorCameraKey(state.pointSearch.origin))

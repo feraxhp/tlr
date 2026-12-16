@@ -76,3 +76,14 @@ Dependiendo de la capa/versión del servidor ArcGIS, la bandera de paginación `
 ## 8. `MapServer` vs `FeatureServer` en paraderos SITP
 
 Cuatro de los cinco datasets usan `/FeatureServer/0/query`, pero `Zonal/consulta_paraderos_zonales` está expuesto como `/MapServer/0/query`. No asumir `FeatureServer` para capas nuevas sin inspeccionar primero con `query_arcgis.py --catalog`.
+
+---
+
+## 9. rutas duplicadas por transición a recorridos ida/vuelta (`||`) y acentos NFD
+
+**Qué pasa:** en `routes.txt` coexisten la ruta completa en formato ida/vuelta con `||` (ej. `16-7` `13784` `La Estancia || Portal Eldorado`, `28` paradas) y variantes parciales de un solo sentido o corte de patio (ej. `13785` `Portal Eldorado` y `13786` `La Estancia`). Al cruzar contra `positions.pb` en vivo, **TransMilenio solo reporta buses en el `route_id` completo con `||`** (`58/58` casos activos; `0` buses en las variantes parciales), así que seleccionar la variante corta parecía una ruta "sin buses".
+
+Además, varias variantes duplicadas solo difieren en normalización Unicode (ej. `Portal Américas` NFC vs `Portal Américas` NFD, o `Estación` vs `Estación`).
+
+**Solución:** `TransitRouteIndex.kt` normaliza marcas diacríticas combinadas (NFC/NFD) y absorbe en `absorbSubsumedLoopVariants()` tanto las medias vueltas no-`||` (con `>= 70%` de sus paradas contenidas en una ruta `||` más larga de la misma agencia y código) como los cortes cortos `||` que comparten extremo (`>= 85%` de solapamiento), **preservando todos los `gtfsRouteIds` absorbidos** para que ningún bus en tiempo real se pierda sin importar qué `route_id` emita TransMilenio. No fusiona rutas entre agencias distintas (ej. `C15` troncal vs `C15` SITP) ni pares direccionales independientes más largos que un corto `||` (ej. `T26`).
+

@@ -8,3 +8,5 @@
 - [ ] Hacer clicables las estaciones de TransMilenio (al tocar cualquier vagón o polígono, resaltar toda la estación completa usando `stationKey` y mostrar sus detalles/rutas) y paraderos SITP para mostrar las rutas que paran ahí
 - [ ] Agregar un botón/tip de leyenda en el mapa para explicar el significado de cada color de área e ícono (vagones, entradas/taquillas, pasillos internos, túneles/conexiones de transferencia, plataformas de portal, edificios de portal, puentes/túneles peatonales, paraderos SITP, biciparqueaderos y Wi-Fi)
 - [ ] Migrar los tiles base del mapa a un CDN propio con extracto de Bogotá actualizado periódicamente
+- [ ] Exponer en settings el modo ahorro de datos para tiempo real (`TransitRealtimePreferences.dataSaverMode`: descargar `tripupdates.pb` solo al tocar un bus o en viaje activo)
+- [ ] Exponer en settings la configuración de servidor custom / proxy GTFS-RT (`TransitRealtimePreferences.customBaseUrl` + `supportsRouteFiltering`, según contrato en `knowledge/06-gtfs-realtime.md`)

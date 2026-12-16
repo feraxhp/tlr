@@ -7,6 +7,9 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.coroutines.launch
 
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.Lifecycle
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -42,6 +45,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.material3.Text
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.material.icons.Icons
 import androidx.compose.runtime.LaunchedEffect
@@ -66,7 +70,9 @@ import com.feraxhp.navigation.pop
 
 import org.maplibre.compose.interaction.MapInteractions
 import org.maplibre.compose.interaction.ClickResult
+import org.maplibre.compose.camera.CameraMoveReason
 import org.maplibre.compose.camera.CameraAnimation
+import org.maplibre.compose.camera.CameraUpdate
 import org.maplibre.compose.camera.CameraFit
 import org.maplibre.compose.map.rememberMapState
 import org.maplibre.compose.overlay.MapOverlay
@@ -75,19 +81,28 @@ import org.maplibre.compose.util.DpPadding
 import org.maplibre.compose.map.MapUiOptions
 import org.maplibre.compose.map.MaplibreMap
 import org.maplibre.spatialk.geojson.BoundingBox
+import org.maplibre.spatialk.geojson.Position
 
 import com.feraxhp.tlr.map.location.rememberUserLocationController
+import com.feraxhp.tlr.ui.components.map.BoardedBusSuggestionPill
 import com.feraxhp.tlr.ui.components.map.TransitSelectionOverlay
 import com.feraxhp.tlr.ui.components.map.TransitSyncStatusPill
+import com.feraxhp.tlr.ui.components.map.LiveFeedFreshnessPill
+import com.feraxhp.tlr.ui.components.map.FollowingBusPill
 import com.feraxhp.tlr.ui.components.map.MapTopAppBar
+import com.feraxhp.tlr.map.location.rememberIsOnline
+import com.feraxhp.tlr.map.style.INTERACTIVE_LIVE_BUS_LAYER_IDS
 import com.feraxhp.tlr.map.style.INTERACTIVE_TRANSIT_LAYER_IDS
 import com.feraxhp.tlr.map.style.INTERACTIVE_TM_LAYER_IDS
 import com.feraxhp.tlr.map.style.DefaultParkGreenSeed
 import com.feraxhp.tlr.map.style.TransitOverlayConfig
+import com.feraxhp.tlr.map.style.LiveBusLayers
 import com.feraxhp.tlr.map.style.TransitColors
 import com.feraxhp.tlr.map.style.TransitLayers
+import com.feraxhp.tlr.transit.realtime.LiveBusState
 import com.feraxhp.tlr.transit.SelectionCameraBounds
 import com.feraxhp.tlr.transit.InspectedRouteStop
+import com.feraxhp.tlr.transit.ActiveJourneyStop
 import com.feraxhp.tlr.map.location.UserLocation
 import com.feraxhp.tlr.transit.PointSearchRole
 import com.feraxhp.tlr.viewModel.LocalMapVM
@@ -123,16 +138,36 @@ fun MapScreen(
     val mapVM              = LocalMapVM.current
     val navigator          = LocalNavigator.current
     val locationController = rememberUserLocationController()
+    val isOnline           = rememberIsOnline()
 
     val syncState by mapVM.syncState.collectAsStateWithLifecycle()
     val transitBundle by mapVM.geoJsonBundle.collectAsStateWithLifecycle()
     val selectionState by mapVM.selectionState.collectAsStateWithLifecycle()
     val selectionGeoJson by mapVM.selectionGeoJson.collectAsStateWithLifecycle()
+    val liveBusState by mapVM.liveBusState.collectAsStateWithLifecycle()
+    val liveBusGeoJson by mapVM.liveBusGeoJson.collectAsStateWithLifecycle()
     val showSitpZones by mapVM.showSitpZones.collectAsStateWithLifecycle()
     val showTrunkLines by mapVM.showTrunkLines.collectAsStateWithLifecycle()
     val searchQuery by mapVM.searchQuery.collectAsStateWithLifecycle()
     val searchResults by mapVM.searchResults.collectAsStateWithLifecycle()
     val nearbyStops by mapVM.nearbyStops.collectAsStateWithLifecycle()
+
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, mapVM) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_START -> mapVM.setRealtimePollingActive(true)
+                Lifecycle.Event.ON_STOP  -> mapVM.setRealtimePollingActive(false)
+                else                     -> Unit
+            }
+        }
+        mapVM.setRealtimePollingActive(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED))
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            mapVM.setRealtimePollingActive(false)
+        }
+    }
 
     val coroutineScope   = rememberCoroutineScope()
     val colorScheme      = MaterialTheme.colorScheme
@@ -250,6 +285,13 @@ fun MapScreen(
             selectedTmStationKeys = selectionState.selectedTmStationKeys,
             transferTmStationKeys = selectionState.transferTmStationKeys,
         )
+
+        LiveBusLayers(
+            bundle = liveBusGeoJson,
+            dotHaloColor = transitColors.dotHalo,
+            labelTextColor = colorScheme.onSurface,
+            selectedHaloColor = colorScheme.primary,
+        )
     }
 
     val cameraFitAnimation = remember {
@@ -284,6 +326,20 @@ fun MapScreen(
                             INTERACTIVE_TRANSIT_LAYER_IDS
                         }
                         coroutineScope.launch {
+                            // 1. Prioritize tapping any live 3D bus / badge above underlying stops.
+                            val busFeatures = mapState.queryRenderedFeatures(
+                                rect = hitBox,
+                                layerIds = INTERACTIVE_LIVE_BUS_LAYER_IDS,
+                            )
+                            val vehicleId = busFeatures.firstNotNullOfOrNull { feature ->
+                                feature.properties?.get("vehicleId")?.jsonPrimitive?.contentOrNull
+                            }
+                            if (vehicleId != null) {
+                                mapVM.selectLiveBus(vehicleId)
+                                return@launch
+                            }
+
+                            // 2. Otherwise check stations and stops underneath.
                             val features = mapState.queryRenderedFeatures(
                                 rect = hitBox,
                                 layerIds = queryLayers,
@@ -294,6 +350,7 @@ fun MapScreen(
                                     ?: props["stopKey"]?.jsonPrimitive?.contentOrNull
                             }
                             if (stopKey != null) {
+                                mapVM.clearSelectedLiveBus()
                                 mapVM.onStopTapped(stopKey)
                             }
                         }
@@ -428,10 +485,62 @@ fun MapScreen(
             fitSelectionBounds(bounds)
         }
 
+        // Release Follow Bus mode immediately whenever the user drags or zooms the map manually.
+        LaunchedEffect(
+            liveBusState.followedVehicleId,
+            mapState.isCameraMoving,
+            mapState.cameraMoveReason,
+        ) {
+            if (
+                (liveBusState.followedVehicleId != null) &&
+                mapState.isCameraMoving &&
+                (mapState.cameraMoveReason == CameraMoveReason.Gesture)
+            ) {
+                mapVM.stopFollowingLiveBus()
+            }
+        }
+
+        // Smoothly keep the camera centered on the followed bus while preserving user zoom.
+        val followedBus = liveBusState.followedBus
+        LaunchedEffect(followedBus?.vehicleId, followedBus?.displayLon, followedBus?.displayLat) {
+            val bus = followedBus ?: return@LaunchedEffect
+            val bottomPad = computeBottomFitPadding(
+                sheetVisible = selectionState.isSheetVisible,
+                hasSelection = selectionState.hasSelection,
+            )
+            val targetZoom = if (mapState.cameraPosition.zoom < 14.8) 15.6 else null
+            mapState.animateCamera(
+                update = CameraUpdate(
+                    center = Position(longitude = bus.displayLon, latitude = bus.displayLat),
+                    zoom = targetZoom,
+                    padding = DpPadding(
+                        left = 24.dp,
+                        top = CAMERA_TOP_FIT_PADDING * 0.5f,
+                        right = 56.dp,
+                        bottom = bottomPad,
+                    ),
+                ),
+                animation = CameraAnimation.Ease(from = CameraAnimation.Ease.Standard) {
+                    duration = 650.milliseconds
+                },
+            )
+        }
+
         fun focusStopFromTimeline(stop: InspectedRouteStop) {
             val lon = stop.longitude ?: return
             val lat = stop.latitude ?: return
             focusCoordinates(lon, lat, STOP_FOCUS_DEG)
+        }
+
+        fun focusActiveJourneyStop(stop: ActiveJourneyStop) {
+            val lon = stop.longitude ?: return
+            val lat = stop.latitude ?: return
+            focusCoordinates(lon, lat, STOP_FOCUS_DEG)
+        }
+
+        fun focusLiveBus(bus: LiveBusState) {
+            mapVM.selectLiveBus(bus.vehicleId)
+            focusCoordinates(bus.displayLon, bus.displayLat, STOP_FOCUS_DEG)
         }
 
         fun onMyLocationClick() {
@@ -489,7 +598,45 @@ fun MapScreen(
             TransitSyncStatusPill(
                 syncState = syncState,
                 onRetry = mapVM::forceRefresh,
+                isOnline = isOnline,
             )
+
+            LiveFeedFreshnessPill(
+                feedState = liveBusState,
+                onTogglePause = mapVM::toggleRealtimePaused,
+                onRefreshClick = mapVM::refreshLiveBusesNow,
+                isOnline = isOnline,
+            )
+
+            val activeFollowedBus = liveBusState.followedBus
+            AnimatedVisibility(
+                visible = activeFollowedBus != null,
+                enter = fadeIn(),
+                exit = fadeOut(),
+            ) {
+                activeFollowedBus?.let { bus ->
+                    FollowingBusPill(
+                        bus = bus,
+                        onOpenBusDetail = { mapVM.selectLiveBus(bus.vehicleId) },
+                        onStopFollowing = mapVM::stopFollowingLiveBus,
+                    )
+                }
+            }
+
+            val detectedBoarded = liveBusState.detectedBoardedBus
+            AnimatedVisibility(
+                visible = (detectedBoarded != null) && (activeFollowedBus == null),
+                enter = fadeIn(),
+                exit = fadeOut(),
+            ) {
+                detectedBoarded?.let { detected ->
+                    BoardedBusSuggestionPill(
+                        detected = detected,
+                        onFollow = { mapVM.followLiveBus(detected.bus.vehicleId) },
+                        onDismiss = { mapVM.dismissBoardedBusSuggestion(detected.bus.vehicleId) },
+                    )
+                }
+            }
 
             AnimatedVisibility(
                 visible = locationController.hasCoarseOnly && !locationController.hasPermission,
@@ -632,12 +779,20 @@ fun MapScreen(
 
         TransitSelectionOverlay(
             selectionState = selectionState,
+            liveBusState = liveBusState,
             transferAccentColor = transitColors.transferHighlight,
             originZoneColor = transitColors.originZone,
             sitpColor = transitColors.sitp,
             onTogglePinRoute = mapVM::togglePinRoute,
             onToggleShowAllRoutes = mapVM::toggleShowAllSingleStopRoutes,
             onSelectJourney = mapVM::selectJourney,
+            onCloseActiveJourney = mapVM::closeActiveJourney,
+            onSelectActiveJourneyLegRoute = mapVM::selectActiveJourneyLegRoute,
+            onFocusActiveJourneyStop = ::focusActiveJourneyStop,
+            onFocusLiveBus = ::focusLiveBus,
+            onCenterLiveBus = { bus -> focusCoordinates(bus.displayLon, bus.displayLat, STOP_FOCUS_DEG) },
+            onToggleFollowLiveBus = { bus -> mapVM.toggleFollowLiveBus(bus.vehicleId) },
+            onCloseLiveBusDetail = mapVM::clearSelectedLiveBus,
             onOpenRouteDetail = mapVM::openRouteDetail,
             onCloseRouteDetail = mapVM::closeRouteDetail,
             onFocusRouteStop = ::focusStopFromTimeline,

@@ -556,10 +556,14 @@ private fun projectOntoSegment(
     )
 }
 
+private const val HALF_LOOP_SUBSET_THRESHOLD  = 0.70
+private const val SHORT_TURN_SUBSET_THRESHOLD = 0.85
+
 /**
  * Merges weekday/weekend and Sunday `"Ciclovía"` schedule variants that share the same
- * agency, route code, and base destination name while preserving every underlying GTFS
- * `route_id` for GTFS-Realtime matching and preferring the regular (non-Ciclovía) route.
+ * agency, route code, and base destination name, then absorbs legacy half-loop / short-turn
+ * pull-in variants into their active round-trip (`||`) parent route while preserving EVERY
+ * underlying GTFS `route_id` for GTFS-Realtime live vehicle matching.
  */
 private fun mergeScheduleVariants(dtos: List<CompactGtfsRouteDto>): List<TransitRoute> {
     if (dtos.isEmpty()) return emptyList()
@@ -574,7 +578,7 @@ private fun mergeScheduleVariants(dtos: List<CompactGtfsRouteDto>): List<Transit
         grouped.getOrPut(key) { ArrayList(2) }.add(dto)
     }
 
-    return grouped.values.map { variants ->
+    val exactMerged = grouped.values.map { variants ->
         val regularVariants = variants.filterNot { isCicloviaVariant(it.longName) }
         val primaryPool     = regularVariants.ifEmpty { variants }
         val primary         = primaryPool.maxBy { it.stops.size }
@@ -614,21 +618,206 @@ private fun mergeScheduleVariants(dtos: List<CompactGtfsRouteDto>): List<Transit
             stopKeySet = stopKeySet,
             wagonByStopKey = wagonByStop,
         )
-    }.sortedWith(TransitRouteIndex.ROUTE_COMPARATOR)
+    }
+
+    return absorbSubsumedLoopVariants(exactMerged).sortedWith(TransitRouteIndex.ROUTE_COMPARATOR)
+}
+
+/**
+ * Deduplicates legacy one-way half-loop routes (e.g. `16-7 Portal Eldorado`, `16-7 La Estancia`)
+ * and short-turn `||` pull-in variants into their full round-trip (`||`) parent route within
+ * the same `(agency, shortName)` pair, retaining all absorbed `gtfsRouteIds` so live buses
+ * always appear regardless of which GTFS variant ID TransMilenio emits.
+ */
+internal fun absorbSubsumedLoopVariants(routes: List<TransitRoute>): List<TransitRoute> {
+    if (routes.size < 2) return routes
+
+    val byAgencyAndCode = LinkedHashMap<Pair<TransitAgency, String>, MutableList<TransitRoute>>(routes.size)
+    routes.forEach { route ->
+        val key = route.agency to route.shortName.trim().uppercase()
+        byAgencyAndCode.getOrPut(key) { ArrayList(2) }.add(route)
+    }
+
+    val result = ArrayList<TransitRoute>(routes.size)
+
+    byAgencyAndCode.values.forEach { group ->
+        if (group.size == 1) {
+            result.add(group.first())
+            return@forEach
+        }
+
+        val pipeRoutes = group
+            .filter { "||" in it.longName }
+            .sortedWith(
+                compareBy<TransitRoute>(
+                    { isSpecialScheduleVariant(it.longName) },
+                    { -it.stops.size },
+                    { it.id },
+                ),
+            )
+            .toMutableList()
+        val nonPipeRoutes = group.filter { "||" !in it.longName }
+
+        if (pipeRoutes.isEmpty()) {
+            result.addAll(group)
+            return@forEach
+        }
+
+        // 1. Absorb short-turn / pull-in `||` variants into longer `||` parent routes sharing an endpoint.
+        val survivingPipes = ArrayList<TransitRoute>(pipeRoutes.size)
+        pipeRoutes.forEach { candidate ->
+            val parentIdx = survivingPipes.indexOfFirst { parent ->
+                (parent.stops.size >= candidate.stops.size) &&
+                    (stopOverlapRatio(candidate, parent) >= SHORT_TURN_SUBSET_THRESHOLD) &&
+                    sharesPipeEndpoint(candidate.longName, parent.longName)
+            }
+            if (parentIdx >= 0) {
+                survivingPipes[parentIdx] = mergeChildIntoParent(survivingPipes[parentIdx], candidate)
+            } else {
+                survivingPipes.add(candidate)
+            }
+        }
+
+        // 2. Absorb non-`||` half-loop routes whose stops are covered by a strictly longer `||` route.
+        val survivingNonPipes = ArrayList<TransitRoute>(nonPipeRoutes.size)
+        nonPipeRoutes.forEach { child ->
+            var bestIdx     = -1
+            var bestOverlap = 0.0
+            survivingPipes.forEachIndexed { idx, parent ->
+                if (parent.stops.size <= child.stops.size) return@forEachIndexed
+                val overlap = stopOverlapRatio(child, parent)
+                if ((overlap >= HALF_LOOP_SUBSET_THRESHOLD) && (overlap > bestOverlap)) {
+                    bestOverlap = overlap
+                    bestIdx     = idx
+                }
+            }
+            if (bestIdx >= 0) {
+                survivingPipes[bestIdx] = mergeChildIntoParent(survivingPipes[bestIdx], child)
+            } else {
+                survivingNonPipes.add(child)
+            }
+        }
+
+        result.addAll(survivingPipes)
+        result.addAll(survivingNonPipes)
+    }
+
+    return result
+}
+
+private fun mergeChildIntoParent(
+    parent: TransitRoute,
+    child: TransitRoute,
+): TransitRoute {
+    val mergedIds = LinkedHashSet<String>(parent.gtfsRouteIds.size + child.gtfsRouteIds.size).apply {
+        addAll(parent.gtfsRouteIds)
+        addAll(child.gtfsRouteIds)
+    }
+    val mergedWagons = if (child.wagonByStopKey.isEmpty()) {
+        parent.wagonByStopKey
+    } else {
+        HashMap(parent.wagonByStopKey).apply {
+            child.wagonByStopKey.forEach { (stopKey, hint) ->
+                if ((stopKey in parent.stopKeySet) && (stopKey !in this)) {
+                    put(stopKey, hint)
+                }
+            }
+        }
+    }
+    return parent.copy(
+        gtfsRouteIds = mergedIds,
+        wagonByStopKey = mergedWagons,
+    )
+}
+
+private fun stopOverlapRatio(
+    child: TransitRoute,
+    parent: TransitRoute,
+): Double {
+    if (child.stopKeySet.isEmpty()) return 0.0
+    var shared = 0
+    child.stopKeySet.forEach { stopKey ->
+        if (stopKey in parent.stopKeySet) shared++
+    }
+    return shared.toDouble() / child.stopKeySet.size.toDouble()
+}
+
+private fun sharesPipeEndpoint(
+    longNameA: String,
+    longNameB: String,
+): Boolean {
+    val partsA = longNameA.split("||").map(::normalizeEndpointToken).filter { it.isNotEmpty() }
+    val partsB = longNameB.split("||").map(::normalizeEndpointToken).filter { it.isNotEmpty() }
+    if (partsA.isEmpty() || partsB.isEmpty()) return false
+    return partsA.any { a ->
+        partsB.any { b -> (a == b) || a.contains(b) || b.contains(a) }
+    }
+}
+
+private fun normalizeEndpointToken(raw: String): String {
+    return foldVariantText(raw)
+        .removePrefix("estacion ")
+        .removePrefix("est. ")
+        .removePrefix("portal ")
+        .removeSuffix(" extension")
+        .removeSuffix(" festivo")
+        .removeSuffix(" am")
+        .removeSuffix(" pm")
+        .trim()
+}
+
+private fun isSpecialScheduleVariant(longName: String): Boolean {
+    val folded = foldVariantText(longName)
+    return folded.contains("ciclovia") ||
+        folded.contains("festivo") ||
+        folded.contains("extension")
 }
 
 internal fun isCicloviaVariant(longName: String): Boolean {
-    val lower = longName.trim().lowercase()
-    return lower.endsWith("ciclovía") || lower.endsWith("ciclovia")
+    val folded = foldVariantText(longName)
+    return folded.endsWith("ciclovia")
 }
 
 internal fun normalizeVariantLongName(longName: String): String {
-    return longName
-        .trim()
-        .lowercase()
-        .removeSuffix("ciclovía")
+    return foldVariantText(longName)
         .removeSuffix("ciclovia")
         .trim()
+}
+
+/**
+ * Folds case, strips Unicode combining diacritical marks (NFD vs NFC safety, e.g.
+ * `"Estacio\u0301n"` == `"Estación"`), normalizes Spanish accents, and collapses whitespace.
+ */
+private fun foldVariantText(input: String): String {
+    if (input.isEmpty()) return ""
+    val sb        = StringBuilder(input.length)
+    var prevSpace = true
+    for (ch in input) {
+        if (ch in '\u0300'..'\u036F') continue
+        val folded = when (ch.lowercaseChar()) {
+            'á', 'à', 'ä', 'â' -> 'a'
+            'é', 'è', 'ë', 'ê' -> 'e'
+            'í', 'ì', 'ï', 'î' -> 'i'
+            'ó', 'ò', 'ö', 'ô' -> 'o'
+            'ú', 'ù', 'ü', 'û' -> 'u'
+            'ñ'                -> 'n'
+            else               -> ch.lowercaseChar()
+        }
+        if (folded.isWhitespace()) {
+            if (!prevSpace) {
+                sb.append(' ')
+                prevSpace = true
+            }
+        } else {
+            sb.append(folded)
+            prevSpace = false
+        }
+    }
+    val len = sb.length
+    if ((len > 0) && (sb[len - 1] == ' ')) {
+        sb.setLength(len - 1)
+    }
+    return sb.toString()
 }
 
 private fun parseStopToken(token: String): TransitRouteStop? {
