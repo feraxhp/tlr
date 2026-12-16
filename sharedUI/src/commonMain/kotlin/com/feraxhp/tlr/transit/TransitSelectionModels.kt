@@ -7,10 +7,81 @@ import com.feraxhp.tlr.transit.data.entities.TmStationEntity
 import com.feraxhp.tlr.transit.data.entities.SitpStopEntity
 
 
-private const val PORTAL_STATION_TYPE   = 1
-private const val MAX_RADIUS_DEST_STOPS = 60
+const val MIN_POINT_RADIUS_METERS     = 100
+const val DEFAULT_POINT_RADIUS_METERS = 350
+const val MAX_POINT_RADIUS_METERS     = 800
+const val POINT_RADIUS_STEP_METERS    = 50
+
+private const val PORTAL_STATION_TYPE      = 1
+private const val MAX_RADIUS_DEST_STOPS    = 60
+private const val MAX_ZONE_CANDIDATE_STOPS = 40
 
 private val ZONE_LETTER_REGEX = Regex("""\b([A-M])\b""")
+
+/**
+ * Geographic anchor chosen by the user for point-to-point (zone-to-zone) route search,
+ * either dropped anywhere on the map or bound live to the device's GPS position.
+ */
+@Immutable
+data class PointAnchor(
+    val longitude: Double,
+    val latitude: Double,
+    val label: String,
+    val isMyLocation: Boolean = false,
+)
+
+/**
+ * Which endpoint of a point-to-point search the next map tap will place.
+ */
+enum class PointSearchRole {
+    ORIGIN,
+    DESTINATION,
+}
+
+/**
+ * Derived state for point-to-point (zone-to-zone) route search with independent
+ * walking-radius circles around origin and destination.
+ */
+@Immutable
+data class PointSearchState(
+    val isActive: Boolean                   = false,
+    val origin: PointAnchor?                = null,
+    val destination: PointAnchor?           = null,
+    val originRadiusMeters: Int             = DEFAULT_POINT_RADIUS_METERS,
+    val destinationRadiusMeters: Int        = DEFAULT_POINT_RADIUS_METERS,
+    val originStopCount: Int                = 0,
+    val destinationStopCount: Int           = 0,
+    val activePickingRole: PointSearchRole? = null,
+    val usesMyLocationForOrigin: Boolean    = false,
+) {
+    val isReadyToRoute: Boolean get() = (origin != null) && (destination != null)
+}
+
+/**
+ * Raw user input for point-to-point (zone-to-zone) route computation passed to
+ * [TransitSelectionEngine.compute].
+ */
+data class PointSearchInput(
+    val origin: PointAnchor?                = null,
+    val destination: PointAnchor?           = null,
+    val originRadiusMeters: Int             = DEFAULT_POINT_RADIUS_METERS,
+    val destinationRadiusMeters: Int        = DEFAULT_POINT_RADIUS_METERS,
+    val activePickingRole: PointSearchRole? = null,
+    val usesMyLocationForOrigin: Boolean    = false,
+)
+
+/**
+ * Short dotted walking path drawn on the map connecting a user-placed origin/destination
+ * pin to the boarding or alighting transit stop of an active route.
+ */
+@Immutable
+data class WalkingConnector(
+    val fromLon: Double,
+    val fromLat: Double,
+    val toLon: Double,
+    val toLat: Double,
+    val isOriginWalk: Boolean,
+)
 
 /**
  * A user-selected transit stop or station (TransMilenio or SITP) backed by its Room entity.
@@ -82,8 +153,9 @@ data class JourneyLeg(
  * - 2+ legs for transfer journeys (`Origin -> Transfer -> Destination`, or chained
  *   across 3+ selected waypoints).
  *
- * When the SITP destination action radius is enabled and the route ends at a nearby
- * alternative SITP stop, [arrivalWalkMeters] and [arrivalStopName] report the final walk.
+ * When an origin or destination walking radius is active, [departureWalkMeters] /
+ * [departureStopName] and [arrivalWalkMeters] / [arrivalStopName] report the walks at
+ * each end of the trip.
  */
 @Immutable
 data class JourneyOption(
@@ -92,12 +164,16 @@ data class JourneyOption(
     val transferStops: List<TransferStopInfo>,
     val totalStops: Int,
     val totalDistanceMeters: Double,
+    val departureWalkMeters: Double = 0.0,
+    val departureStopName: String? = null,
     val arrivalWalkMeters: Double = 0.0,
     val arrivalStopName: String? = null,
 ) {
     val isDirect: Boolean get() = legs.size == 1
     val transferCount: Int get() = (legs.size - 1).coerceAtLeast(0)
-    val usesNearbyDestination: Boolean get() = arrivalWalkMeters > 0.0 && arrivalStopName != null
+    val usesNearbyOrigin: Boolean get() = (departureWalkMeters > 0.0) && (departureStopName != null)
+    val usesNearbyDestination: Boolean get() = (arrivalWalkMeters > 0.0) && (arrivalStopName != null)
+    val totalWalkMeters: Double get() = departureWalkMeters + arrivalWalkMeters
 }
 
 /**
@@ -128,11 +204,15 @@ data class TransferHubGroup(
     val bestTotalStops: Int,
     val bestDistanceMeters: Double,
     val allHighlightTransferStops: List<TransferStopInfo>,
+    val departureWalkMeters: Double = 0.0,
+    val departureStopName: String? = null,
     val arrivalWalkMeters: Double = 0.0,
     val arrivalStopName: String? = null,
 ) {
     val transferCount: Int get() = (legGroups.size - 1).coerceAtLeast(1)
-    val usesNearbyDestination: Boolean get() = arrivalWalkMeters > 0.0 && arrivalStopName != null
+    val usesNearbyOrigin: Boolean get() = (departureWalkMeters > 0.0) && (departureStopName != null)
+    val usesNearbyDestination: Boolean get() = (arrivalWalkMeters > 0.0) && (arrivalStopName != null)
+    val totalWalkMeters: Double get() = departureWalkMeters + arrivalWalkMeters
 }
 
 /**
@@ -220,22 +300,28 @@ data class TransitSelectionState(
     val sitpDestinationRadiusMeters: Int          = 0,
     val destinationRadiusCenter: StopLocation?    = null,
     val destinationRadiusStopCount: Int           = 0,
+    val pointSearch: PointSearchState             = PointSearchState(),
+    val activeEndpointStopKeys: Set<String>       = emptySet(),
+    val walkingConnectors: List<WalkingConnector> = emptyList(),
     val isSheetDismissed: Boolean                 = false,
     val isRouteIndexReady: Boolean                = false,
 ) {
     val hasSelection: Boolean
-        get() = selectedStops.isNotEmpty() || pinnedRouteIds.isNotEmpty() || (inspectedRoute != null)
+        get() = selectedStops.isNotEmpty() ||
+            pinnedRouteIds.isNotEmpty() ||
+            (inspectedRoute != null) ||
+            pointSearch.isActive
 
     val isSheetVisible: Boolean
         get() = hasSelection && !isSheetDismissed
 
     /** True when the first selected stop is a TransMilenio station, hiding SITP stops from map & tap hits. */
     val isTmOnlyMode: Boolean
-        get() = selectedStops.firstOrNull() is SelectedStop.TransMilenio
+        get() = !pointSearch.isActive && (selectedStops.firstOrNull() is SelectedStop.TransMilenio)
 
     /** True when the SITP destination radius slider should be available to the user. */
     val isSitpDestinationRadiusAvailable: Boolean
-        get() = !isTmOnlyMode && selectedStops.size >= 2
+        get() = !pointSearch.isActive && !isTmOnlyMode && (selectedStops.size >= 2)
 
     val selectedTmStationKeys: Set<String>
         get() = selectedStops
@@ -325,6 +411,66 @@ class TransitStopDirectory(
             add(exact)
             addAll(capped)
         }
+    }
+
+    /**
+     * Returns all TransMilenio stations and SITP stops within [radiusMeters] of `(lon, lat)`
+     * sorted by walking distance ascending, always retaining every TransMilenio station inside
+     * the circle alongside the nearest SITP stops up to [maxStops].
+     */
+    internal fun stopsWithinRadius(
+        lon: Double,
+        lat: Double,
+        radiusMeters: Int,
+        maxStops: Int = MAX_ZONE_CANDIDATE_STOPS,
+    ): List<DestinationCandidate> {
+        if (radiusMeters <= 0 || !lon.isFinite() || !lat.isFinite()) return emptyList()
+
+        val maxRadius = radiusMeters.toDouble()
+        val tmHits    = ArrayList<DestinationCandidate>()
+        val sitpHits  = ArrayList<DestinationCandidate>()
+
+        tmStationsByKey.values.forEach { station ->
+            val dist = distanceMeters(lon, lat, station.longitude, station.latitude)
+            if (dist <= maxRadius) {
+                tmHits.add(
+                    DestinationCandidate(
+                        stopKey = station.stopKey,
+                        stopName = station.name,
+                        walkMeters = dist,
+                        isExact = false,
+                    ),
+                )
+            }
+        }
+
+        sitpStopsByKey.values.forEach { stop ->
+            val dist = distanceMeters(lon, lat, stop.longitude, stop.latitude)
+            if (dist <= maxRadius) {
+                sitpHits.add(
+                    DestinationCandidate(
+                        stopKey = stop.stopKey,
+                        stopName = stop.name.ifBlank { stop.stop.cenefa },
+                        walkMeters = dist,
+                        isExact = false,
+                    ),
+                )
+            }
+        }
+
+        if (tmHits.isEmpty() && sitpHits.isEmpty()) return emptyList()
+
+        tmHits.sortBy { it.walkMeters }
+        sitpHits.sortBy { it.walkMeters }
+
+        val sitpLimit = (maxStops - tmHits.size).coerceAtLeast(0)
+        val combined  = ArrayList<DestinationCandidate>(tmHits.size + minOf(sitpHits.size, sitpLimit))
+        combined.addAll(tmHits)
+        for (i in 0 until minOf(sitpHits.size, sitpLimit)) {
+            combined.add(sitpHits[i])
+        }
+        combined.sortBy { it.walkMeters }
+        return combined
     }
 
     companion object {

@@ -22,10 +22,13 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.material.icons.rounded.LocationSearching
 import androidx.compose.material.icons.rounded.LocationDisabled
 import androidx.compose.material.icons.rounded.MyLocation
+import androidx.compose.material.icons.outlined.PinDrop
+import androidx.compose.material.icons.rounded.PinDrop
 import androidx.compose.material.icons.outlined.Layers
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.outlined.Route
 import androidx.compose.material.icons.rounded.Route
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Icon
@@ -42,6 +45,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.material.icons.Icons
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -83,6 +87,7 @@ import com.feraxhp.tlr.map.style.TransitColors
 import com.feraxhp.tlr.map.style.TransitLayers
 import com.feraxhp.tlr.transit.InspectedRouteStop
 import com.feraxhp.tlr.map.location.UserLocation
+import com.feraxhp.tlr.transit.PointSearchRole
 import com.feraxhp.tlr.viewModel.LocalMapVM
 import com.feraxhp.tlr.map.MaterialMapStyle
 import com.feraxhp.tlr.map.TileSourceConfig
@@ -138,6 +143,7 @@ fun MapScreen(
     val sitpRole         = rememberHarmonizedColorRole(seed = TransitOverlayConfig.Sitp.colorSeed)
     val userLocationRole = rememberHarmonizedColorRole(seed = TransitOverlayConfig.UserLocation.colorSeed)
     val transferRole     = rememberHarmonizedColorRole(seed = TransitOverlayConfig.Selection.transferHighlightSeed)
+    val originZoneRole   = rememberHarmonizedColorRole(seed = TransitOverlayConfig.Selection.originZoneSeed)
     val loadColor        = MaterialMapStyle.loadBackgroundColor(colorScheme, isDark)
 
     var sheetHeightDp             by remember { mutableStateOf(0.dp) }
@@ -145,7 +151,9 @@ fun MapScreen(
     var askedLocationOnEnter      by rememberSaveable { mutableStateOf(false) }
     var pendingCenterOnUser       by remember { mutableStateOf(false) }
 
-    val isTmOnlyMode by rememberUpdatedState(selectionState.isTmOnlyMode)
+    val isTmOnlyMode        by rememberUpdatedState(selectionState.isTmOnlyMode)
+    val isPointSearchActive by rememberUpdatedState(selectionState.pointSearch.isActive)
+    val activePickingRole   by rememberUpdatedState(selectionState.pointSearch.activePickingRole)
 
     // Prompt gently once when opening the map if location permission hasn't been granted yet.
     LaunchedEffect(Unit) {
@@ -172,6 +180,7 @@ fun MapScreen(
         sitpRole,
         userLocationRole,
         transferRole,
+        originZoneRole,
         colorScheme,
         loadColor,
         isDark,
@@ -197,6 +206,7 @@ fun MapScreen(
             tunnel = tunnelRole.color,
             selectedHighlight = colorScheme.primary,
             transferHighlight = transferRole.color,
+            originZone = originZoneRole.color,
             sitp = sitpRole.color,
             userLocation = userLocationRole.color,
             dotHalo = loadColor,
@@ -250,6 +260,14 @@ fun MapScreen(
             callbacks {
                 click {
                     onEvent { event ->
+                        if (isPointSearchActive && (activePickingRole != null)) {
+                            val pos = event.position
+                            if (pos != null) {
+                                mapVM.onMapPointSelected(pos.longitude, pos.latitude)
+                                return@onEvent ClickResult.Consume
+                            }
+                        }
+
                         val offset = event.screenOffset
                         val hitBox = DpRect(
                             left = offset.x - STOP_HIT_SLOP,
@@ -277,6 +295,17 @@ fun MapScreen(
                             }
                         }
                         ClickResult.Pass
+                    }
+                }
+                longClick {
+                    onEvent { event ->
+                        val pos = event.position
+                        if (pos != null) {
+                            mapVM.onMapPointSelected(pos.longitude, pos.latitude)
+                            ClickResult.Consume
+                        } else {
+                            ClickResult.Pass
+                        }
                     }
                 }
             }
@@ -411,6 +440,22 @@ fun MapScreen(
             }
         }
 
+        fun onUseMyLocationAsOriginClick() {
+            when {
+                !locationController.hasPermission -> {
+                    locationController.requestPermission()
+                    mapVM.useMyLocationAsOrigin()
+                }
+                !locationController.isLocationEnabled -> {
+                    locationController.openLocationSettings()
+                    mapVM.useMyLocationAsOrigin()
+                }
+                else -> {
+                    mapVM.useMyLocationAsOrigin()
+                }
+            }
+        }
+
         MaplibreMap(
             modifier = Modifier.fillMaxSize(),
             state = mapState,
@@ -464,6 +509,51 @@ fun MapScreen(
                     }
                 }
             }
+
+            val pickingRole = selectionState.pointSearch.activePickingRole
+            AnimatedVisibility(
+                visible = selectionState.pointSearch.isActive && (pickingRole != null),
+                enter = fadeIn(),
+                exit = fadeOut(),
+            ) {
+                val isOriginPick = pickingRole == PointSearchRole.ORIGIN
+                val pillColor    = if (isOriginPick) transitColors.originZone else transitColors.sitp
+                Surface(
+                    shape = CircleShape,
+                    color = pillColor,
+                    contentColor = Color.White,
+                    shadowElevation = 4.dp,
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.padding(start = 12.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.PinDrop,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Text(
+                            text = if (isOriginPick) {
+                                "Toca el mapa para fijar el origen"
+                            } else {
+                                "Toca el mapa para fijar el destino"
+                            },
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = "Cancelar selección",
+                            modifier = Modifier
+                                .size(18.dp)
+                                .clip(CircleShape)
+                                .clickable(onClick = mapVM::cancelPickingPoint),
+                        )
+                    }
+                }
+            }
         }
 
         Column(
@@ -502,11 +592,20 @@ fun MapScreen(
                 uncheckedIcon = locationIcon,
                 contentDescription = "Mi ubicación",
             )
+
+            MapLayerToggleButton(
+                checked = selectionState.pointSearch.isActive,
+                onToggle = mapVM::togglePointSearchMode,
+                checkedIcon = Icons.Rounded.PinDrop,
+                uncheckedIcon = Icons.Outlined.PinDrop,
+                contentDescription = "Buscar rutas por zonas",
+            )
         }
 
         TransitSelectionOverlay(
             selectionState = selectionState,
             transferAccentColor = transitColors.transferHighlight,
+            originZoneColor = transitColors.originZone,
             sitpColor = transitColors.sitp,
             onTogglePinRoute = mapVM::togglePinRoute,
             onToggleShowAllRoutes = mapVM::toggleShowAllSingleStopRoutes,
@@ -520,6 +619,12 @@ fun MapScreen(
             onReorderStop = mapVM::reorderSelectedStop,
             onReverseStopOrder = mapVM::reverseStopOrder,
             onSitpDestinationRadiusChange = mapVM::setSitpDestinationRadius,
+            onUseMyLocationAsOrigin = ::onUseMyLocationAsOriginClick,
+            onPickPointOnMap = mapVM::startPickingPoint,
+            onClearPoint = mapVM::clearPointAnchor,
+            onOriginPointRadiusChange = mapVM::setOriginPointRadius,
+            onDestinationPointRadiusChange = mapVM::setDestinationPointRadius,
+            onSwapPointAnchors = mapVM::swapPointAnchors,
             onClearSelection = mapVM::clearSelection,
             onDismissSheet = mapVM::dismissSheet,
             onShowSheet = mapVM::showSheet,
@@ -527,8 +632,13 @@ fun MapScreen(
         )
 
         // Floating 3-pill top app bar rendered on top so its search dropdown sits above map controls.
+        val barTitle = when {
+            selectionState.pointSearch.isActive -> "Mapa · Zonas"
+            selectionState.isTmOnlyMode         -> "Mapa · TM"
+            else                                -> "Mapa"
+        }
         MapTopAppBar(
-            title = if (selectionState.isTmOnlyMode) "Mapa · TM" else "Mapa",
+            title = barTitle,
             isSearchActive = isSearchActive,
             searchQuery = searchQuery,
             searchResults = searchResults,

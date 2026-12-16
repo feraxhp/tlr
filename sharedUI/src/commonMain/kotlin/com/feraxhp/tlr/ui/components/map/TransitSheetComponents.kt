@@ -476,6 +476,17 @@ internal fun buildCollapsedSummary(state: TransitSelectionState): String {
     state.inspectedRoute?.let { detail ->
         return "Ruta ${detail.route.shortName} · ${detail.route.longName}"
     }
+    if (state.pointSearch.isActive) {
+        val pt = state.pointSearch
+        return when {
+            pt.isReadyToRoute && state.directJourneys.isNotEmpty() ->
+                "Por zonas · ${state.directJourneys.size} directas"
+            pt.isReadyToRoute && state.transferHubGroups.isNotEmpty() ->
+                "Por zonas · ${state.transferHubGroups.size} transbordos"
+            pt.origin != null -> "Origen listo · falta destino"
+            else              -> "Buscar por zonas"
+        }
+    }
     return when (val stopCount = state.selectedStops.size) {
         0 -> {
             val count = state.pinnedRouteIds.size

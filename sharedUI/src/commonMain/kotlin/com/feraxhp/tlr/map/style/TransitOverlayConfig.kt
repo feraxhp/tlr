@@ -215,6 +215,9 @@ object TransitOverlayConfig {
         /** Distinct high-visibility accent for transfer intersection stations. */
         val transferHighlightSeed = Color(0xFFF59E0B)
 
+        /** Distinct emerald accent for point-to-point origin pins and walking circles. */
+        val originZoneSeed = Color(0xFF10B981)
+
         object Routes {
             const val directOpacity   = 0.92f
             const val transferOpacity = 0.78f

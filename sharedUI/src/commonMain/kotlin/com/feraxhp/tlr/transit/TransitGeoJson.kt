@@ -46,6 +46,8 @@ data class SelectionGeoJsonBundle(
     val routesJson: String = EMPTY_COLLECTION,
     val stopsJson: String  = EMPTY_COLLECTION,
     val radiusJson: String = EMPTY_COLLECTION,
+    val walkJson: String   = EMPTY_COLLECTION,
+    val pinsJson: String   = EMPTY_COLLECTION,
 )
 
 /**
@@ -419,13 +421,32 @@ object TransitGeoJson {
         transferStopKeys: Set<String>,
         routeStopKeys: Set<String>,
         stopLocations: Map<String, StopLocation>,
+        originRadiusCenter: PointAnchor? = null,
+        originRadiusMeters: Int = 0,
         destinationRadiusCenter: StopLocation? = null,
         destinationRadiusMeters: Int = 0,
+        destinationPin: PointAnchor? = null,
+        walkingConnectors: List<WalkingConnector> = emptyList(),
     ): SelectionGeoJsonBundle {
-        val hasRadius = (destinationRadiusCenter != null) && (destinationRadiusMeters > 0)
-        if (activeSegments.isEmpty() && selectedStopKeys.isEmpty() && transferStopKeys.isEmpty() && !hasRadius) {
+        val hasOriginRadius = (originRadiusCenter != null) && (originRadiusMeters > 0)
+        val hasDestRadius   = ((destinationRadiusCenter != null) || (destinationPin != null)) &&
+            (destinationRadiusMeters > 0)
+        val hasPins         = (originRadiusCenter != null) || (destinationPin != null)
+        val hasWalk         = walkingConnectors.isNotEmpty()
+
+        if (activeSegments.isEmpty() &&
+            selectedStopKeys.isEmpty() &&
+            transferStopKeys.isEmpty() &&
+            !hasOriginRadius &&
+            !hasDestRadius &&
+            !hasPins &&
+            !hasWalk
+        ) {
             return SelectionGeoJsonBundle()
         }
+
+        val destLon = destinationPin?.longitude ?: destinationRadiusCenter?.longitude
+        val destLat = destinationPin?.latitude ?: destinationRadiusCenter?.latitude
 
         return SelectionGeoJsonBundle(
             routesJson = buildSelectedRoutesGeoJson(activeSegments, stopLocations),
@@ -435,32 +456,132 @@ object TransitGeoJson {
                 routeStopKeys = routeStopKeys,
                 stopLocations = stopLocations,
             ),
-            radiusJson = if (hasRadius) {
-                buildDestinationRadiusGeoJson(destinationRadiusCenter, destinationRadiusMeters)
+            radiusJson = if (hasOriginRadius || hasDestRadius) {
+                buildRadiusCirclesGeoJson(
+                    originLon = if (hasOriginRadius) originRadiusCenter.longitude else null,
+                    originLat = if (hasOriginRadius) originRadiusCenter.latitude else null,
+                    originRadiusMeters = originRadiusMeters,
+                    destLon = if (hasDestRadius) destLon else null,
+                    destLat = if (hasDestRadius) destLat else null,
+                    destRadiusMeters = destinationRadiusMeters,
+                )
+            } else {
+                EMPTY_COLLECTION
+            },
+            walkJson = if (hasWalk) {
+                buildWalkingConnectorsGeoJson(walkingConnectors)
+            } else {
+                EMPTY_COLLECTION
+            },
+            pinsJson = if (hasPins) {
+                buildPointPinsGeoJson(
+                    origin = originRadiusCenter,
+                    destination = destinationPin,
+                )
             } else {
                 EMPTY_COLLECTION
             },
         )
     }
 
-    private fun buildDestinationRadiusGeoJson(
-        center: StopLocation,
-        radiusMeters: Int,
+    private fun buildRadiusCirclesGeoJson(
+        originLon: Double?,
+        originLat: Double?,
+        originRadiusMeters: Int,
+        destLon: Double?,
+        destLat: Double?,
+        destRadiusMeters: Int,
     ): String {
+        return buildString(capacity = RADIUS_CIRCLE_SEGMENTS * 56 + 240) {
+            append("""{"type":"FeatureCollection","features":[""")
+            var hasOrigin = false
+            if ((originLon != null) && (originLat != null) && (originRadiusMeters > 0)) {
+                hasOrigin = true
+                appendRadiusCircleFeature(
+                    centerLon = originLon,
+                    centerLat = originLat,
+                    radiusMeters = originRadiusMeters,
+                    role = "origin",
+                )
+            }
+            if ((destLon != null) && (destLat != null) && (destRadiusMeters > 0)) {
+                if (hasOrigin) append(',')
+                appendRadiusCircleFeature(
+                    centerLon = destLon,
+                    centerLat = destLat,
+                    radiusMeters = destRadiusMeters,
+                    role = "destination",
+                )
+            }
+            append("]}")
+        }
+    }
+
+    private fun StringBuilder.appendRadiusCircleFeature(
+        centerLon: Double,
+        centerLat: Double,
+        radiusMeters: Int,
+        role: String,
+    ) {
         val dLat = radiusMeters / METERS_PER_DEG_LAT
         val dLon = radiusMeters / METERS_PER_DEG_LON_BOG
-        return buildString(capacity = RADIUS_CIRCLE_SEGMENTS * 28 + 120) {
-            append("""{"type":"FeatureCollection","features":[{"type":"Feature","geometry":{"type":"Polygon","coordinates":[[""")
-            for (i in 0..RADIUS_CIRCLE_SEGMENTS) {
-                if (i > 0) append(',')
-                val angle = (2.0 * PI * (i % RADIUS_CIRCLE_SEGMENTS)) / RADIUS_CIRCLE_SEGMENTS
-                val lon   = center.longitude + (cos(angle) * dLon)
-                val lat   = center.latitude + (sin(angle) * dLat)
-                append('[').append(lon).append(',').append(lat).append(']')
+        append("""{"type":"Feature","geometry":{"type":"Polygon","coordinates":[[""")
+        for (i in 0..RADIUS_CIRCLE_SEGMENTS) {
+            if (i > 0) append(',')
+            val angle = (2.0 * PI * (i % RADIUS_CIRCLE_SEGMENTS)) / RADIUS_CIRCLE_SEGMENTS
+            val lon   = centerLon + (cos(angle) * dLon)
+            val lat   = centerLat + (sin(angle) * dLat)
+            append('[').append(lon).append(',').append(lat).append(']')
+        }
+        append("""]]},"properties":{""")
+        appendJsonField("role", role, first = true)
+        appendJsonField("radiusMeters", radiusMeters)
+        append("}}")
+    }
+
+    private fun buildWalkingConnectorsGeoJson(
+        connectors: List<WalkingConnector>,
+    ): String {
+        if (connectors.isEmpty()) return EMPTY_COLLECTION
+        return buildString(capacity = connectors.size * 140 + 48) {
+            append("""{"type":"FeatureCollection","features":[""")
+            connectors.forEachIndexed { idx, walk ->
+                if (idx > 0) append(',')
+                append("""{"type":"Feature","geometry":{"type":"LineString","coordinates":[[""")
+                append(walk.fromLon).append(',').append(walk.fromLat)
+                append("],[").append(walk.toLon).append(',').append(walk.toLat)
+                append("""]},"properties":{""")
+                appendJsonField("role", if (walk.isOriginWalk) "origin" else "destination", first = true)
+                append("}}")
             }
-            append("""]]},"properties":{""")
-            appendJsonField("radiusMeters", radiusMeters, first = true)
-            append("}}]}")
+            append("]}")
+        }
+    }
+
+    private fun buildPointPinsGeoJson(
+        origin: PointAnchor?,
+        destination: PointAnchor?,
+    ): String {
+        return buildString(capacity = 320) {
+            append("""{"type":"FeatureCollection","features":[""")
+            var count = 0
+            if (origin != null) {
+                if (count++ > 0) append(',')
+                appendPointFeature(lon = origin.longitude, lat = origin.latitude) {
+                    appendJsonField("role", "origin", first = true)
+                    appendJsonField("badge", "A")
+                    appendJsonField("label", origin.label)
+                }
+            }
+            if (destination != null) {
+                if (count++ > 0) append(',')
+                appendPointFeature(lon = destination.longitude, lat = destination.latitude) {
+                    appendJsonField("role", "destination", first = true)
+                    appendJsonField("badge", "B")
+                    appendJsonField("label", destination.label)
+                }
+            }
+            append("]}")
         }
     }
 

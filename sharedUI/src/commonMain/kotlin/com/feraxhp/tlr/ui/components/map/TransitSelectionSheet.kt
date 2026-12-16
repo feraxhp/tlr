@@ -64,11 +64,13 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
 import com.feraxhp.tlr.transit.TransitSelectionState
 import com.feraxhp.tlr.transit.InspectedRouteStop
+import com.feraxhp.tlr.transit.PointSearchRole
 
 
 private const val COMPACT_SHEET_FRACTION    = 0.27f
@@ -89,6 +91,7 @@ private val SHEET_CORNER_RADIUS             = 24.dp
 fun TransitSelectionOverlay(
     selectionState: TransitSelectionState,
     transferAccentColor: Color,
+    originZoneColor: Color,
     sitpColor: Color,
     onTogglePinRoute: (String) -> Unit,
     onToggleShowAllRoutes: () -> Unit,
@@ -102,6 +105,12 @@ fun TransitSelectionOverlay(
     onReorderStop: (Int, Int) -> Unit,
     onReverseStopOrder: () -> Unit,
     onSitpDestinationRadiusChange: (Int) -> Unit,
+    onUseMyLocationAsOrigin: () -> Unit,
+    onPickPointOnMap: (PointSearchRole) -> Unit,
+    onClearPoint: (PointSearchRole) -> Unit,
+    onOriginPointRadiusChange: (Int) -> Unit,
+    onDestinationPointRadiusChange: (Int) -> Unit,
+    onSwapPointAnchors: () -> Unit,
     onClearSelection: () -> Unit,
     onDismissSheet: () -> Unit,
     onShowSheet: () -> Unit,
@@ -168,6 +177,7 @@ fun TransitSelectionOverlay(
                 halfHeight = halfHeight,
                 expandedHeight = expandedHeight,
                 transferAccentColor = transferAccentColor,
+                originZoneColor = originZoneColor,
                 sitpColor = sitpColor,
                 onTogglePinRoute = onTogglePinRoute,
                 onToggleShowAllRoutes = onToggleShowAllRoutes,
@@ -181,6 +191,12 @@ fun TransitSelectionOverlay(
                 onReorderStop = onReorderStop,
                 onReverseStopOrder = onReverseStopOrder,
                 onSitpDestinationRadiusChange = onSitpDestinationRadiusChange,
+                onUseMyLocationAsOrigin = onUseMyLocationAsOrigin,
+                onPickPointOnMap = onPickPointOnMap,
+                onClearPoint = onClearPoint,
+                onOriginPointRadiusChange = onOriginPointRadiusChange,
+                onDestinationPointRadiusChange = onDestinationPointRadiusChange,
+                onSwapPointAnchors = onSwapPointAnchors,
                 onClearSelection = onClearSelection,
                 onDismissSheet = onDismissSheet,
                 onSheetHeightChanged = onSheetHeightChanged,
@@ -252,6 +268,7 @@ private fun TransitSelectionSheet(
     halfHeight: Dp,
     expandedHeight: Dp,
     transferAccentColor: Color,
+    originZoneColor: Color,
     sitpColor: Color,
     onTogglePinRoute: (String) -> Unit,
     onToggleShowAllRoutes: () -> Unit,
@@ -265,6 +282,12 @@ private fun TransitSelectionSheet(
     onReorderStop: (Int, Int) -> Unit,
     onReverseStopOrder: () -> Unit,
     onSitpDestinationRadiusChange: (Int) -> Unit,
+    onUseMyLocationAsOrigin: () -> Unit,
+    onPickPointOnMap: (PointSearchRole) -> Unit,
+    onClearPoint: (PointSearchRole) -> Unit,
+    onOriginPointRadiusChange: (Int) -> Unit,
+    onDestinationPointRadiusChange: (Int) -> Unit,
+    onSwapPointAnchors: () -> Unit,
     onClearSelection: () -> Unit,
     onDismissSheet: () -> Unit,
     onSheetHeightChanged: (Dp) -> Unit,
@@ -400,7 +423,9 @@ private fun TransitSelectionSheet(
                     onDismissSheet = onDismissSheet,
                 )
             } else {
+                val pointSearch = selectionState.pointSearch
                 val headerTitle = when {
+                    pointSearch.isActive                   -> "Viaje por zonas"
                     singleStop != null                     -> singleStop.name
                     selectionState.selectedStops.size == 2 -> "Viaje seleccionado"
                     selectionState.selectedStops.size > 2  -> "Ruta (${selectionState.selectedStops.size} paradas)"
@@ -422,9 +447,14 @@ private fun TransitSelectionSheet(
                         modifier = Modifier.weight(1f),
                     )
 
-                    if (selectionState.selectedStops.size >= 2) {
+                    val canSwap = if (pointSearch.isActive) {
+                        (pointSearch.origin != null) || (pointSearch.destination != null)
+                    } else {
+                        selectionState.selectedStops.size >= 2
+                    }
+                    if (canSwap) {
                         IconButton(
-                            onClick = onReverseStopOrder,
+                            onClick = if (pointSearch.isActive) onSwapPointAnchors else onReverseStopOrder,
                             modifier = Modifier.size(36.dp),
                         ) {
                             Icon(
@@ -478,6 +508,7 @@ private fun TransitSelectionSheet(
                     SelectionOverviewBody(
                         selectionState = selectionState,
                         transferAccentColor = transferAccentColor,
+                        originZoneColor = originZoneColor,
                         sitpColor = sitpColor,
                         onTogglePinRoute = onTogglePinRoute,
                         onToggleShowAllRoutes = onToggleShowAllRoutes,
@@ -487,6 +518,11 @@ private fun TransitSelectionSheet(
                         onRemoveStop = onRemoveStop,
                         onReorderStop = onReorderStop,
                         onSitpDestinationRadiusChange = onSitpDestinationRadiusChange,
+                        onUseMyLocationAsOrigin = onUseMyLocationAsOrigin,
+                        onPickPointOnMap = onPickPointOnMap,
+                        onClearPoint = onClearPoint,
+                        onOriginPointRadiusChange = onOriginPointRadiusChange,
+                        onDestinationPointRadiusChange = onDestinationPointRadiusChange,
                     )
                 }
             }
@@ -498,6 +534,7 @@ private fun TransitSelectionSheet(
 private fun SelectionOverviewBody(
     selectionState: TransitSelectionState,
     transferAccentColor: Color,
+    originZoneColor: Color,
     sitpColor: Color,
     onTogglePinRoute: (String) -> Unit,
     onToggleShowAllRoutes: () -> Unit,
@@ -507,16 +544,64 @@ private fun SelectionOverviewBody(
     onRemoveStop: (String) -> Unit,
     onReorderStop: (Int, Int) -> Unit,
     onSitpDestinationRadiusChange: (Int) -> Unit,
+    onUseMyLocationAsOrigin: () -> Unit,
+    onPickPointOnMap: (PointSearchRole) -> Unit,
+    onClearPoint: (PointSearchRole) -> Unit,
+    onOriginPointRadiusChange: (Int) -> Unit,
+    onDestinationPointRadiusChange: (Int) -> Unit,
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val singleStop  = selectionState.selectedStops.singleOrNull()
+    val pointSearch = selectionState.pointSearch
 
     LazyColumn(
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
         modifier = Modifier.fillMaxSize(),
     ) {
-        if (singleStop != null) {
+        if (pointSearch.isActive) {
+            item(key = "point_search_planner") {
+                PointSearchPlannerCard(
+                    pointSearch = pointSearch,
+                    originZoneColor = originZoneColor,
+                    destinationZoneColor = sitpColor,
+                    onUseMyLocationAsOrigin = onUseMyLocationAsOrigin,
+                    onPickPointOnMap = onPickPointOnMap,
+                    onClearPoint = onClearPoint,
+                    onOriginRadiusChange = onOriginPointRadiusChange,
+                    onDestinationRadiusChange = onDestinationPointRadiusChange,
+                )
+            }
+
+            when {
+                !pointSearch.isReadyToRoute -> {
+                    item(key = "point_search_hint") {
+                        EmptyRoutesNote(
+                            "Elige un origen y un destino tocando el mapa, manteniendo presionado o usando el buscador de arriba.",
+                        )
+                    }
+                }
+                !selectionState.isRouteIndexReady -> {
+                    item(key = "routes_loading_point") { LoadingRoutesRow() }
+                }
+                (pointSearch.originStopCount == 0) || (pointSearch.destinationStopCount == 0) -> {
+                    item(key = "point_search_no_stops") {
+                        EmptyRoutesNote(
+                            "No se encontraron paradas dentro del radio seleccionado. Amplía el radio con el deslizador para cubrir más zona.",
+                        )
+                    }
+                }
+                else -> {
+                    journeyResultsSection(
+                        selectionState = selectionState,
+                        transferAccentColor = transferAccentColor,
+                        emptyTransferHint = "No se encontraron combinaciones con transbordo en estos radios. Prueba ampliar alguno de los radios.",
+                        onSelectJourney = onSelectJourney,
+                        onOpenRouteDetail = onOpenRouteDetail,
+                    )
+                }
+            }
+        } else if (singleStop != null) {
             item(key = "single_stop_card_${singleStop.stopKey}") {
                 SingleStopInfoCard(
                     stop = singleStop,
@@ -626,59 +711,14 @@ private fun SelectionOverviewBody(
             if (!selectionState.isRouteIndexReady) {
                 item(key = "routes_loading_multi") { LoadingRoutesRow() }
             } else {
-                item(key = "direct_journeys_header") {
-                    SectionHeader(
-                        title = "Rutas directas (${selectionState.directJourneys.size})",
-                    )
-                }
-
-                if (selectionState.directJourneys.isEmpty()) {
-                    item(key = "no_direct_journeys") {
-                        EmptyRoutesNote("No hay rutas directas en este sentido.")
-                    }
-                } else {
-                    items(
-                        items = selectionState.directJourneys,
-                        key = { it.id },
-                    ) { journey ->
-                        DirectJourneyCard(
-                            journey = journey,
-                            isActiveOnMap = journey.id in selectionState.activeJourneyIds,
-                            isExplicitPick = journey.id in selectionState.selectedJourneyIds,
-                            onCardClick = { onSelectJourney(journey.id) },
-                            onPillClick = { onOpenRouteDetail(journey.legs.first().route.id) },
-                        )
-                    }
-                }
-
-                item(key = "transfer_hubs_header") {
-                    Spacer(modifier = Modifier.height(4.dp))
-                    SectionHeader(
-                        title = "Con transbordo (${selectionState.transferHubGroups.size})",
-                    )
-                }
-
-                if (selectionState.transferHubGroups.isEmpty()) {
-                    item(key = "no_transfer_hubs") {
-                        EmptyRoutesNote(
-                            "No se encontraron combinaciones con transbordo en este sentido. " +
-                                "Prueba invertir el orden con ⇅.",
-                        )
-                    }
-                } else {
-                    items(
-                        items = selectionState.transferHubGroups,
-                        key = { it.id },
-                    ) { hubGroup ->
-                        TransferHubCard(
-                            group = hubGroup,
-                            isActiveOnMap = hubGroup.id in selectionState.activeJourneyIds,
-                            transferAccentColor = transferAccentColor,
-                            onCardClick = { onSelectJourney(hubGroup.id) },
-                            onPillClick = onOpenRouteDetail,
-                        )
-                    }
-                }
+                journeyResultsSection(
+                    selectionState = selectionState,
+                    transferAccentColor = transferAccentColor,
+                    emptyTransferHint = "No se encontraron combinaciones con transbordo en este sentido. " +
+                        "Prueba invertir el orden con ⇅.",
+                    onSelectJourney = onSelectJourney,
+                    onOpenRouteDetail = onOpenRouteDetail,
+                )
             }
         } else {
             item(key = "route_only_header") {
@@ -698,6 +738,65 @@ private fun SelectionOverviewBody(
                     onPillClick = { onOpenRouteDetail(route.id) },
                 )
             }
+        }
+    }
+}
+
+private fun LazyListScope.journeyResultsSection(
+    selectionState: TransitSelectionState,
+    transferAccentColor: Color,
+    emptyTransferHint: String,
+    onSelectJourney: (String) -> Unit,
+    onOpenRouteDetail: (String) -> Unit,
+) {
+    item(key = "direct_journeys_header") {
+        SectionHeader(
+            title = "Rutas directas (${selectionState.directJourneys.size})",
+        )
+    }
+
+    if (selectionState.directJourneys.isEmpty()) {
+        item(key = "no_direct_journeys") {
+            EmptyRoutesNote("No hay rutas directas en este sentido.")
+        }
+    } else {
+        items(
+            items = selectionState.directJourneys,
+            key = { it.id },
+        ) { journey ->
+            DirectJourneyCard(
+                journey = journey,
+                isActiveOnMap = journey.id in selectionState.activeJourneyIds,
+                isExplicitPick = journey.id in selectionState.selectedJourneyIds,
+                onCardClick = { onSelectJourney(journey.id) },
+                onPillClick = { onOpenRouteDetail(journey.legs.first().route.id) },
+            )
+        }
+    }
+
+    item(key = "transfer_hubs_header") {
+        Spacer(modifier = Modifier.height(4.dp))
+        SectionHeader(
+            title = "Con transbordo (${selectionState.transferHubGroups.size})",
+        )
+    }
+
+    if (selectionState.transferHubGroups.isEmpty()) {
+        item(key = "no_transfer_hubs") {
+            EmptyRoutesNote(emptyTransferHint)
+        }
+    } else {
+        items(
+            items = selectionState.transferHubGroups,
+            key = { it.id },
+        ) { hubGroup ->
+            TransferHubCard(
+                group = hubGroup,
+                isActiveOnMap = hubGroup.id in selectionState.activeJourneyIds,
+                transferAccentColor = transferAccentColor,
+                onCardClick = { onSelectJourney(hubGroup.id) },
+                onPillClick = onOpenRouteDetail,
+            )
         }
     }
 }

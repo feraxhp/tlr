@@ -12,6 +12,7 @@ import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 
 import org.maplibre.compose.expressions.value.TranslateAnchor
 import org.maplibre.compose.expressions.value.BooleanValue
@@ -59,9 +60,13 @@ private const val LAYER_SITP_ZONES_LABELS        = "tlr_sitp_zones_labels"
 private const val LAYER_TM_TRUNK_LINES           = "tlr_tm_trunk_lines"
 private const val LAYER_SELECTION_RADIUS_FILL    = "tlr_selection_radius_fill"
 private const val LAYER_SELECTION_RADIUS_OUTLINE = "tlr_selection_radius_outline"
+private const val LAYER_SELECTION_WALK_LINE      = "tlr_selection_walk_line"
 private const val LAYER_SELECTION_ROUTE_CASING   = "tlr_selection_route_casing"
 private const val LAYER_SELECTION_ROUTE_TRANSFER = "tlr_selection_route_transfer"
 private const val LAYER_SELECTION_ROUTE_DIRECT   = "tlr_selection_route_direct"
+private const val LAYER_SELECTION_PIN_HALO       = "tlr_selection_pin_halo"
+private const val LAYER_SELECTION_PIN_CORE       = "tlr_selection_pin_core"
+private const val LAYER_SELECTION_PIN_LABEL      = "tlr_selection_pin_label"
 private const val LAYER_SITP_STOPS               = "tlr_sitp_stops"
 private const val LAYER_TM_TUNNEL_FILL           = "tlr_tm_tunnel_fill"
 private const val LAYER_TM_TUNNEL_OUTLINE        = "tlr_tm_tunnel_outline"
@@ -141,6 +146,7 @@ data class TransitColors(
     val tunnel: Color,
     val selectedHighlight: Color,
     val transferHighlight: Color,
+    val originZone: Color,
     val sitp: Color,
     val userLocation: Color,
     val dotHalo: Color,
@@ -181,8 +187,10 @@ fun TransitLayers(
     val sitpZoneLabelsSource  = rememberGeoJsonSource(data = GeoJsonData.JsonString(bundle.sitpZoneLabelsJson))
     val tmTrunkLinesSource    = rememberGeoJsonSource(data = GeoJsonData.JsonString(bundle.tmTrunkLinesJson))
     val selectionRadiusSource = rememberGeoJsonSource(data = GeoJsonData.JsonString(selectionBundle.radiusJson))
+    val selectionWalkSource   = rememberGeoJsonSource(data = GeoJsonData.JsonString(selectionBundle.walkJson))
     val selectionRoutesSource = rememberGeoJsonSource(data = GeoJsonData.JsonString(selectionBundle.routesJson))
     val selectionStopsSource  = rememberGeoJsonSource(data = GeoJsonData.JsonString(selectionBundle.stopsJson))
+    val selectionPinsSource   = rememberGeoJsonSource(data = GeoJsonData.JsonString(selectionBundle.pinsJson))
     val sitpSource            = rememberGeoJsonSource(data = GeoJsonData.JsonString(bundle.sitpStopsJson))
     val tmOverviewSource      = rememberGeoJsonSource(data = GeoJsonData.JsonString(bundle.tmOverviewJson))
     val tmGeometrySource      = rememberGeoJsonSource(data = GeoJsonData.JsonString(bundle.tmGeometryJson))
@@ -208,7 +216,14 @@ fun TransitLayers(
 
     SelectionRadiusLayers(
         source = selectionRadiusSource,
-        accentColor = colors.sitp,
+        originColor = colors.originZone,
+        destinationColor = colors.sitp,
+    )
+
+    SelectionWalkConnectorLayers(
+        source = selectionWalkSource,
+        originColor = colors.originZone,
+        destinationColor = colors.sitp,
     )
 
     SelectionRouteLayers(
@@ -266,6 +281,13 @@ fun TransitLayers(
         source = userLocationSource,
         dotColor = colors.userLocation,
         strokeColor = colors.dotHalo,
+    )
+
+    SelectionPointPinLayers(
+        source = selectionPinsSource,
+        originColor = colors.originZone,
+        destinationColor = colors.sitp,
+        haloColor = colors.dotHalo,
     )
 }
 
@@ -1199,28 +1221,110 @@ private fun UserLocationLayers(
 }
 
 /**
- * Renders the translucent SITP destination walking-radius circle around the selected
- * destination stop when the user increases the action radius slider.
+ * Renders translucent origin (`A`) and destination (`B`) walking-radius circles for both
+ * point-to-point search and SITP destination-radius expansion.
  */
 @Composable
 @MaplibreComposable
 private fun SelectionRadiusLayers(
     source: GeoJsonSource,
-    accentColor: Color,
+    originColor: Color,
+    destinationColor: Color,
 ) {
+    val roleColor = switch(
+        feature["role"].asString(const("destination")),
+        case("origin", const(originColor)),
+        fallback = const(destinationColor),
+    )
+
     FillLayer(
         id = LAYER_SELECTION_RADIUS_FILL,
         source = source,
-        color = const(accentColor),
+        color = roleColor,
         opacity = const(0.12f),
     )
 
     LineLayer(
         id = LAYER_SELECTION_RADIUS_OUTLINE,
         source = source,
-        color = const(accentColor),
-        opacity = const(0.72f),
+        color = roleColor,
+        opacity = const(0.75f),
         width = const(2.dp),
         dasharray = const(listOf(4f, 3f)),
+    )
+}
+
+/**
+ * Renders subtle dotted walking paths connecting user-placed origin/destination pins to
+ * the boarding and alighting stops of the active route(s).
+ */
+@Composable
+@MaplibreComposable
+private fun SelectionWalkConnectorLayers(
+    source: GeoJsonSource,
+    originColor: Color,
+    destinationColor: Color,
+) {
+    val roleColor = switch(
+        feature["role"].asString(const("destination")),
+        case("origin", const(originColor)),
+        fallback = const(destinationColor),
+    )
+
+    LineLayer(
+        id = LAYER_SELECTION_WALK_LINE,
+        source = source,
+        color = roleColor,
+        opacity = const(0.86f),
+        width = const(2.6.dp),
+        cap = const(LineCap.Round),
+        dasharray = const(listOf(1.6f, 2.2f)),
+    )
+}
+
+/**
+ * Renders crisp high-contrast `A` (origin) and `B` (destination) pin markers for
+ * point-to-point route search.
+ */
+@Composable
+@MaplibreComposable
+private fun SelectionPointPinLayers(
+    source: GeoJsonSource,
+    originColor: Color,
+    destinationColor: Color,
+    haloColor: Color,
+) {
+    val roleColor = switch(
+        feature["role"].asString(const("destination")),
+        case("origin", const(originColor)),
+        fallback = const(destinationColor),
+    )
+
+    CircleLayer(
+        id = LAYER_SELECTION_PIN_HALO,
+        source = source,
+        color = roleColor,
+        opacity = const(0.26f),
+        radius = const(18.dp),
+    )
+
+    CircleLayer(
+        id = LAYER_SELECTION_PIN_CORE,
+        source = source,
+        color = roleColor,
+        strokeColor = const(haloColor),
+        strokeWidth = const(2.4.dp),
+        radius = const(11.dp),
+    )
+
+    SymbolLayer(
+        id = LAYER_SELECTION_PIN_LABEL,
+        source = source,
+        textField = feature["badge"].asString(const("")),
+        textFont = const(listOf(MapFonts.BOLD)),
+        textSize = const(11.5.sp),
+        textColor = const(Color.White),
+        textAllowOverlap = const(true),
+        textIgnorePlacement = const(true),
     )
 }

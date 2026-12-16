@@ -19,8 +19,11 @@ import androidx.lifecycle.ViewModel
 import co.touchlab.kermit.Logger
 
 import com.feraxhp.tlr.transit.data.entities.SitpStopEntity
+import com.feraxhp.tlr.transit.DEFAULT_POINT_RADIUS_METERS
 import com.feraxhp.tlr.transit.loadBundledTransitRouteIndex
 import com.feraxhp.tlr.transit.filterSitpStopsWithRoutes
+import com.feraxhp.tlr.transit.MIN_POINT_RADIUS_METERS
+import com.feraxhp.tlr.transit.MAX_POINT_RADIUS_METERS
 import com.feraxhp.tlr.transit.SelectionGeoJsonBundle
 import com.feraxhp.tlr.transit.TransitSelectionEngine
 import com.feraxhp.tlr.transit.TransitSelectionState
@@ -29,20 +32,24 @@ import com.feraxhp.tlr.transit.TransitGeoJsonBundle
 import com.feraxhp.tlr.transit.TransitRouteIndex
 import com.feraxhp.tlr.transit.TransitRepository
 import com.feraxhp.tlr.transit.TransitSyncState
+import com.feraxhp.tlr.transit.PointSearchInput
+import com.feraxhp.tlr.transit.PointSearchRole
 import com.feraxhp.tlr.transit.TransitGeoJson
 import com.feraxhp.tlr.transit.distanceMeters
 import com.feraxhp.tlr.map.location.UserLocation
 import com.feraxhp.tlr.transit.SelectedStop
 import com.feraxhp.tlr.transit.TransitRoute
+import com.feraxhp.tlr.transit.PointAnchor
 import com.feraxhp.tlr.transit.isTmStopKey
 
 
 const val MAX_SITP_DESTINATION_RADIUS_METERS  = 600
 const val SITP_DESTINATION_RADIUS_STEP_METERS = 50
 
-private const val MAX_SEARCH_STOPS  = 18
-private const val MAX_SEARCH_ROUTES = 14
-private const val MAX_NEARBY_STOPS  = 5
+private const val MAX_SEARCH_STOPS         = 18
+private const val MAX_SEARCH_ROUTES        = 14
+private const val MAX_NEARBY_STOPS         = 5
+private const val POINT_LABEL_NEARBY_LIMIT = 450.0
 
 val LocalMapVM = staticCompositionLocalOf<MapVM> { error("MapVM has not been provided") }
 
@@ -70,13 +77,20 @@ data class MapSearchResults(
 }
 
 private data class SelectionInput(
-    val selectedStopKeys: List<String>   = emptyList(),
-    val pinnedRouteIds: Set<String>      = emptySet(),
-    val showAllSingleStopRoutes: Boolean = false,
-    val selectedJourneyIds: Set<String>  = emptySet(),
-    val inspectedRouteId: String?        = null,
-    val sitpDestinationRadiusMeters: Int = 0,
-    val isSheetDismissed: Boolean        = false,
+    val selectedStopKeys: List<String>      = emptyList(),
+    val pinnedRouteIds: Set<String>         = emptySet(),
+    val showAllSingleStopRoutes: Boolean    = false,
+    val selectedJourneyIds: Set<String>     = emptySet(),
+    val inspectedRouteId: String?           = null,
+    val sitpDestinationRadiusMeters: Int    = 0,
+    val pointSearchActive: Boolean          = false,
+    val originPoint: PointAnchor?           = null,
+    val destinationPoint: PointAnchor?      = null,
+    val originRadiusMeters: Int             = DEFAULT_POINT_RADIUS_METERS,
+    val destinationRadiusMeters: Int        = DEFAULT_POINT_RADIUS_METERS,
+    val activePickingRole: PointSearchRole? = null,
+    val usesMyLocationForOrigin: Boolean    = false,
+    val isSheetDismissed: Boolean           = false,
 )
 
 /**
@@ -157,9 +171,33 @@ class MapVM(
 
     val selectionState: StateFlow<TransitSelectionState> = combine(
         _selectionInput,
+        _userLocation,
         stopDirectory,
         _routeIndex,
-    ) { input, directory, routeIndex ->
+    ) { input, userLocation, directory, routeIndex ->
+        val pointInput = if (input.pointSearchActive) {
+            val resolvedOrigin = if (input.usesMyLocationForOrigin && (userLocation != null)) {
+                PointAnchor(
+                    longitude = userLocation.longitude,
+                    latitude = userLocation.latitude,
+                    label = "Mi ubicación",
+                    isMyLocation = true,
+                )
+            } else {
+                input.originPoint
+            }
+            PointSearchInput(
+                origin = resolvedOrigin,
+                destination = input.destinationPoint,
+                originRadiusMeters = input.originRadiusMeters,
+                destinationRadiusMeters = input.destinationRadiusMeters,
+                activePickingRole = input.activePickingRole,
+                usesMyLocationForOrigin = input.usesMyLocationForOrigin,
+            )
+        } else {
+            null
+        }
+
         TransitSelectionEngine.compute(
             selectedStopKeys = input.selectedStopKeys,
             pinnedRouteIds = input.pinnedRouteIds,
@@ -170,6 +208,7 @@ class MapVM(
             directory = directory,
             routeIndex = routeIndex,
             sitpDestinationRadiusMeters = input.sitpDestinationRadiusMeters,
+            pointSearchInput = pointInput,
         )
     }
         .flowOn(Dispatchers.Default)
@@ -183,23 +222,38 @@ class MapVM(
         selectionState,
         stopDirectory,
     ) { state, directory ->
-        val selectedKeys      = state.selectedStops.mapTo(HashSet()) { it.stopKey }
+        val isPointMode = state.pointSearch.isActive && (state.inspectedRoute == null)
+        val selectedKeys = if (isPointMode) {
+            state.activeEndpointStopKeys
+        } else {
+            state.selectedStops.mapTo(HashSet()) { it.stopKey }
+        }
         val visibleRouteStops = if (state.isTmOnlyMode && (state.inspectedRoute == null)) {
             state.highlightedStopKeys.filterTo(HashSet(), ::isTmStopKey)
         } else {
             state.highlightedStopKeys
         }
-        val showRadius = (state.inspectedRoute == null) &&
+        val showStopRadius = !isPointMode &&
+            (state.inspectedRoute == null) &&
             (state.destinationRadiusCenter != null) &&
             (state.sitpDestinationRadiusMeters > 0)
+
         TransitGeoJson.buildSelectionBundle(
             activeSegments = state.activeSegments,
             selectedStopKeys = selectedKeys,
             transferStopKeys = state.transferStopKeys,
             routeStopKeys = visibleRouteStops,
             stopLocations = directory.locationsByKey,
-            destinationRadiusCenter = if (showRadius) state.destinationRadiusCenter else null,
-            destinationRadiusMeters = if (showRadius) state.sitpDestinationRadiusMeters else 0,
+            originRadiusCenter = if (isPointMode) state.pointSearch.origin else null,
+            originRadiusMeters = if (isPointMode) state.pointSearch.originRadiusMeters else 0,
+            destinationRadiusCenter = if (showStopRadius) state.destinationRadiusCenter else null,
+            destinationRadiusMeters = when {
+                isPointMode    -> state.pointSearch.destinationRadiusMeters
+                showStopRadius -> state.sitpDestinationRadiusMeters
+                else           -> 0
+            },
+            destinationPin = if (isPointMode) state.pointSearch.destination else null,
+            walkingConnectors = if (isPointMode) state.walkingConnectors else emptyList(),
         )
     }
         .flowOn(Dispatchers.Default)
@@ -300,15 +354,225 @@ class MapVM(
     }
 
     /**
+     * Toggles point-to-point (zone-to-zone) search mode.
+     *
+     * When enabled with a live GPS fix already available, automatically binds origin to
+     * `"Mi ubicación"` and prepares the map to pick the destination point.
+     */
+    fun togglePointSearchMode() {
+        _selectionInput.update { current ->
+            if (current.pointSearchActive) {
+                SelectionInput()
+            } else {
+                val hasGps = _userLocation.value != null
+                SelectionInput(
+                    pointSearchActive = true,
+                    usesMyLocationForOrigin = hasGps,
+                    activePickingRole = if (hasGps) PointSearchRole.DESTINATION else PointSearchRole.ORIGIN,
+                    isSheetDismissed = false,
+                )
+            }
+        }
+    }
+
+    /**
+     * Places a point-to-point origin or destination pin at `(lon, lat)` from either a map
+     * tap while picking or a long-press anywhere on the map.
+     */
+    fun onMapPointSelected(
+        longitude: Double,
+        latitude: Double,
+        explicitLabel: String? = null,
+    ) {
+        if (!longitude.isFinite() || !latitude.isFinite()) return
+        val label = explicitLabel?.takeIf { it.isNotBlank() }
+            ?: resolveFriendlyPointLabel(longitude, latitude, stopDirectory.value)
+        val anchor = PointAnchor(
+            longitude = longitude,
+            latitude = latitude,
+            label = label,
+            isMyLocation = false,
+        )
+
+        _selectionInput.update { current ->
+            val hasOrigin = current.originPoint != null ||
+                (current.usesMyLocationForOrigin && (_userLocation.value != null))
+            val targetRole = when {
+                !current.pointSearchActive       -> PointSearchRole.ORIGIN
+                current.activePickingRole != null -> current.activePickingRole
+                !hasOrigin                        -> PointSearchRole.ORIGIN
+                else                              -> PointSearchRole.DESTINATION
+            }
+
+            if (targetRole == PointSearchRole.ORIGIN) {
+                val nextPicking = if (current.destinationPoint == null) {
+                    PointSearchRole.DESTINATION
+                } else {
+                    null
+                }
+                current.copy(
+                    selectedStopKeys = emptyList(),
+                    pinnedRouteIds = emptySet(),
+                    showAllSingleStopRoutes = false,
+                    selectedJourneyIds = emptySet(),
+                    inspectedRouteId = null,
+                    pointSearchActive = true,
+                    originPoint = anchor,
+                    usesMyLocationForOrigin = false,
+                    activePickingRole = nextPicking,
+                    isSheetDismissed = false,
+                )
+            } else {
+                current.copy(
+                    selectedStopKeys = emptyList(),
+                    pinnedRouteIds = emptySet(),
+                    showAllSingleStopRoutes = false,
+                    selectedJourneyIds = emptySet(),
+                    inspectedRouteId = null,
+                    pointSearchActive = true,
+                    destinationPoint = anchor,
+                    activePickingRole = null,
+                    isSheetDismissed = false,
+                )
+            }
+        }
+    }
+
+    /**
+     * Binds the point-to-point origin dynamically to the user's live GPS location.
+     */
+    fun useMyLocationAsOrigin() {
+        _selectionInput.update { current ->
+            val nextPicking = if (current.destinationPoint == null) {
+                PointSearchRole.DESTINATION
+            } else {
+                null
+            }
+            current.copy(
+                selectedStopKeys = emptyList(),
+                pinnedRouteIds = emptySet(),
+                showAllSingleStopRoutes = false,
+                selectedJourneyIds = emptySet(),
+                inspectedRouteId = null,
+                pointSearchActive = true,
+                originPoint = null,
+                usesMyLocationForOrigin = true,
+                activePickingRole = nextPicking,
+                isSheetDismissed = false,
+            )
+        }
+    }
+
+    /**
+     * Activates map-picking mode for [role] and temporarily hides the sheet so the full
+     * map canvas is visible for tapping the exact spot.
+     */
+    fun startPickingPoint(role: PointSearchRole) {
+        _selectionInput.update { current ->
+            current.copy(
+                pointSearchActive = true,
+                activePickingRole = role,
+                inspectedRouteId = null,
+                isSheetDismissed = true,
+            )
+        }
+    }
+
+    fun cancelPickingPoint() {
+        _selectionInput.update { current ->
+            current.copy(
+                activePickingRole = null,
+                isSheetDismissed = false,
+            )
+        }
+    }
+
+    fun clearPointAnchor(role: PointSearchRole) {
+        _selectionInput.update { current ->
+            when (role) {
+                PointSearchRole.ORIGIN -> current.copy(
+                    originPoint = null,
+                    usesMyLocationForOrigin = false,
+                    activePickingRole = PointSearchRole.ORIGIN,
+                    selectedJourneyIds = emptySet(),
+                    inspectedRouteId = null,
+                )
+                PointSearchRole.DESTINATION -> current.copy(
+                    destinationPoint = null,
+                    activePickingRole = PointSearchRole.DESTINATION,
+                    selectedJourneyIds = emptySet(),
+                    inspectedRouteId = null,
+                )
+            }
+        }
+    }
+
+    fun setOriginPointRadius(radiusMeters: Int) {
+        val clamped = radiusMeters.coerceIn(MIN_POINT_RADIUS_METERS, MAX_POINT_RADIUS_METERS)
+        _selectionInput.update { current ->
+            if (current.originRadiusMeters == clamped) current
+            else current.copy(originRadiusMeters = clamped, selectedJourneyIds = emptySet())
+        }
+    }
+
+    fun setDestinationPointRadius(radiusMeters: Int) {
+        val clamped = radiusMeters.coerceIn(MIN_POINT_RADIUS_METERS, MAX_POINT_RADIUS_METERS)
+        _selectionInput.update { current ->
+            if (current.destinationRadiusMeters == clamped) current
+            else current.copy(destinationRadiusMeters = clamped, selectedJourneyIds = emptySet())
+        }
+    }
+
+    /**
+     * Swaps origin and destination anchors (and their radii) in point-to-point mode,
+     * freezing a live GPS origin into a concrete destination anchor when swapped.
+     */
+    fun swapPointAnchors() {
+        _selectionInput.update { current ->
+            if (!current.pointSearchActive) return@update current
+            val effectiveOrigin = if (current.usesMyLocationForOrigin) {
+                _userLocation.value?.let { loc ->
+                    PointAnchor(
+                        longitude = loc.longitude,
+                        latitude = loc.latitude,
+                        label = "Mi ubicación",
+                        isMyLocation = false,
+                    )
+                } ?: current.originPoint
+            } else {
+                current.originPoint
+            }
+            if ((effectiveOrigin == null) && (current.destinationPoint == null)) return@update current
+
+            current.copy(
+                originPoint = current.destinationPoint,
+                destinationPoint = effectiveOrigin,
+                originRadiusMeters = current.destinationRadiusMeters,
+                destinationRadiusMeters = current.originRadiusMeters,
+                usesMyLocationForOrigin = false,
+                selectedJourneyIds = emptySet(),
+                inspectedRouteId = null,
+            )
+        }
+    }
+
+    /**
      * Toggles [stopKey] in the ordered selection list:
-     * - If already selected, removes it from the selection.
-     * - If the first selected stop is a TransMilenio station, ignores SITP stop taps since
-     *   trunk TransMilenio routes do not coincide with zonal SITP stops.
-     * - Otherwise appends it as the next waypoint (`Origin -> ... -> Destination`) and opens
-     *   the Bottom Sheet.
+     * - If point-to-point mode is active, uses the stop's coordinates and name as the next
+     *   point anchor (so search/nearby hits work seamlessly in point-to-point mode too!).
+     * - Otherwise toggles the stop in station-to-station mode.
      */
     fun onStopTapped(stopKey: String) {
         if (stopKey.isBlank()) return
+        if (_selectionInput.value.pointSearchActive) {
+            val stop = stopDirectory.value.resolveStop(stopKey) ?: return
+            onMapPointSelected(
+                longitude = stop.longitude,
+                latitude = stop.latitude,
+                explicitLabel = stop.name,
+            )
+            return
+        }
         _selectionInput.update { current ->
             if (stopKey in current.selectedStopKeys) {
                 val remaining = current.selectedStopKeys.filterNot { it == stopKey }
@@ -491,7 +755,8 @@ class MapVM(
         _selectionInput.update { current ->
             val hasAny = current.selectedStopKeys.isNotEmpty() ||
                 current.pinnedRouteIds.isNotEmpty() ||
-                (current.inspectedRouteId != null)
+                (current.inspectedRouteId != null) ||
+                current.pointSearchActive
             if (!hasAny) current else current.copy(isSheetDismissed = true)
         }
     }
@@ -640,6 +905,36 @@ private fun searchTransitNetwork(
         stops = matchedStops,
         isTmOnlyFiltered = tmOnly,
     )
+}
+
+/**
+ * Generates a friendly neighborhood/landmark label for an arbitrary tapped map coordinate
+ * using the closest known TransMilenio station or SITP stop within [POINT_LABEL_NEARBY_LIMIT].
+ */
+private fun resolveFriendlyPointLabel(
+    longitude: Double,
+    latitude: Double,
+    directory: TransitStopDirectory,
+): String {
+    var bestName: String? = null
+    var bestDist          = POINT_LABEL_NEARBY_LIMIT
+
+    directory.tmStationsByKey.values.forEach { stop ->
+        val dist = distanceMeters(longitude, latitude, stop.longitude, stop.latitude)
+        if (dist < bestDist) {
+            bestDist = dist
+            bestName = stop.name
+        }
+    }
+    directory.sitpStopsByKey.values.forEach { stop ->
+        val dist = distanceMeters(longitude, latitude, stop.longitude, stop.latitude)
+        if (dist < bestDist) {
+            bestDist = dist
+            bestName = stop.name.ifBlank { stop.stop.cenefa }
+        }
+    }
+
+    return if (bestName != null) "Cerca de $bestName" else "Punto en el mapa"
 }
 
 /**

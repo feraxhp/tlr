@@ -14,7 +14,7 @@ private const val MAX_MULTI_WAYPOINT_BEAM = 16
 internal object TransitJourneyGrouping {
     val JOURNEY_COMPARATOR: Comparator<JourneyOption> = compareBy(
         { it.transferCount },
-        { candidateScore(it.totalStops, it.totalDistanceMeters, it.arrivalWalkMeters) },
+        { candidateScore(it.totalStops, it.totalDistanceMeters, it.totalWalkMeters) },
         { it.totalStops },
         { it.totalDistanceMeters },
         { it.legs.firstOrNull()?.route?.agency?.sortOrder ?: 0 },
@@ -125,7 +125,7 @@ internal object TransitJourneyGrouping {
         val byHubKey = LinkedHashMap<String, MutableList<JourneyOption>>()
         journeys.forEach { journey ->
             val primaryHubKeys = primaryTransferKeysFor(journey)
-            val arrivalSuffix  = if (journey.usesNearbyDestination) {
+            val arrivalSuffix  = if (!journey.usesNearbyOrigin && journey.usesNearbyDestination) {
                 ":arr:${journey.legs.last().toStopKey}"
             } else {
                 ""
@@ -194,6 +194,8 @@ internal object TransitJourneyGrouping {
                     bestTotalStops = best.totalStops,
                     bestDistanceMeters = best.totalDistanceMeters,
                     allHighlightTransferStops = allHighlightInfo.values.toList(),
+                    departureWalkMeters = best.departureWalkMeters,
+                    departureStopName = best.departureStopName,
                     arrivalWalkMeters = best.arrivalWalkMeters,
                     arrivalStopName = best.arrivalStopName,
                 )
@@ -201,7 +203,7 @@ internal object TransitJourneyGrouping {
             .sortedWith(
                 compareBy<TransferHubGroup>(
                     { it.transferCount },
-                    { candidateScore(it.bestTotalStops, it.bestDistanceMeters, it.arrivalWalkMeters) },
+                    { candidateScore(it.bestTotalStops, it.bestDistanceMeters, it.totalWalkMeters) },
                     { it.bestTotalStops },
                     { it.bestDistanceMeters },
                 ),

@@ -107,10 +107,15 @@ internal fun DirectJourneyCard(
                     overflow = TextOverflow.Ellipsis,
                 )
 
+                if (journey.usesNearbyOrigin) {
+                    WalkSegmentNote(
+                        text = "Camina ${formatExactMeters(journey.departureWalkMeters)} hasta ${journey.departureStopName.orEmpty()}",
+                    )
+                }
+
                 if (journey.usesNearbyDestination) {
-                    NearbyArrivalNote(
-                        arrivalStopName = journey.arrivalStopName.orEmpty(),
-                        walkMeters = journey.arrivalWalkMeters,
+                    WalkSegmentNote(
+                        text = "Camina ${formatExactMeters(journey.arrivalWalkMeters)} desde ${journey.arrivalStopName.orEmpty()}",
                     )
                 }
             }
@@ -203,10 +208,15 @@ internal fun TransferHubCard(
                 }
             }
 
+            if (group.usesNearbyOrigin) {
+                WalkSegmentNote(
+                    text = "Camina ${formatExactMeters(group.departureWalkMeters)} hasta ${group.departureStopName.orEmpty()}",
+                )
+            }
+
             if (group.usesNearbyDestination) {
-                NearbyArrivalNote(
-                    arrivalStopName = group.arrivalStopName.orEmpty(),
-                    walkMeters = group.arrivalWalkMeters,
+                WalkSegmentNote(
+                    text = "Camina ${formatExactMeters(group.arrivalWalkMeters)} desde ${group.arrivalStopName.orEmpty()}",
                 )
             }
 
@@ -224,9 +234,8 @@ internal fun TransferHubCard(
 }
 
 @Composable
-private fun NearbyArrivalNote(
-    arrivalStopName: String,
-    walkMeters: Double,
+private fun WalkSegmentNote(
+    text: String,
 ) {
     val colorScheme = MaterialTheme.colorScheme
     Row(
@@ -240,7 +249,7 @@ private fun NearbyArrivalNote(
             modifier = Modifier.size(14.dp),
         )
         Text(
-            text = "Camina ${formatExactMeters(walkMeters)} desde $arrivalStopName",
+            text = text,
             style = MaterialTheme.typography.labelSmall,
             color = colorScheme.primary,
             fontWeight = FontWeight.Medium,

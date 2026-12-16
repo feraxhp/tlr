@@ -355,7 +355,7 @@ internal object TransitJourneySolver {
         }
     }
 
-    private fun buildJourneyLeg(
+    internal fun buildJourneyLeg(
         route: TransitRoute,
         fromIdx: Int,
         toIdx: Int,
@@ -382,7 +382,7 @@ internal object TransitJourneySolver {
         )
     }
 
-    private fun computeExactLegDistance(
+    internal fun computeExactLegDistance(
         route: TransitRoute,
         fromIdx: Int,
         toIdx: Int,
@@ -445,12 +445,12 @@ private data class RawTransferCandidate(
     val estDistanceMeters: Double,
 )
 
-private fun spatialCellKey(lat: Double, lon: Double): Long {
+internal fun spatialCellKey(lat: Double, lon: Double): Long {
     val latCell = floor(lat * SPATIAL_GRID_CELLS_PER_DEG).toInt()
     val lonCell = floor(lon * SPATIAL_GRID_CELLS_PER_DEG).toInt()
     return packCell(latCell, lonCell)
 }
 
-private fun packCell(latCell: Int, lonCell: Int): Long {
+internal fun packCell(latCell: Int, lonCell: Int): Long {
     return (latCell.toLong() shl 32) or (lonCell.toLong() and 0xFFFF_FFFFL)
 }

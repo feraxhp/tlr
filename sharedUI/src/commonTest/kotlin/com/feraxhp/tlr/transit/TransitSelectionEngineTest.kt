@@ -307,6 +307,131 @@ class TransitSelectionEngineTest {
         assertEquals(listOf("H131"), s4Hub.legGroups[1].routes.map { it.shortName })
     }
 
+    @Test
+    fun findsDirectJourneysBetweenOriginAndDestinationZonesWithWalkingConnectors() {
+        val directory = buildSampleDirectory()
+        val index     = TransitRouteIndex(
+            version = "test",
+            routes = listOf(
+                route("r_sitp", "K304", listOf("sitp:S1", "sitp:S4", "sitp:S3"), agency = TransitAgency.SITP_URBANO),
+            ),
+        )
+
+        // Origin pin ~111 m north of S1 (GPS), destination pin ~200 m west of S3 (right at S2).
+        val gpsOriginA = PointAnchor(longitude = -74.0700, latitude = 4.6310, label = "Mi ubicación", isMyLocation = true)
+        val gpsOriginB = PointAnchor(longitude = -74.0701, latitude = 4.6310, label = "Mi ubicación", isMyLocation = true)
+        val destPin    = PointAnchor(longitude = -74.0700, latitude = 4.6100, label = "Cerca de Paradero Destino")
+
+        val stateA = TransitSelectionEngine.compute(
+            selectedStopKeys = emptyList(),
+            pinnedRouteIds = emptySet(),
+            showAllSingleStopRoutes = false,
+            selectedJourneyIds = emptySet(),
+            inspectedRouteId = null,
+            isSheetDismissed = false,
+            directory = directory,
+            routeIndex = index,
+            pointSearchInput = PointSearchInput(
+                origin = gpsOriginA,
+                destination = destPin,
+                originRadiusMeters = 250,
+                destinationRadiusMeters = 250,
+                usesMyLocationForOrigin = true,
+            ),
+        )
+        val stateB = TransitSelectionEngine.compute(
+            selectedStopKeys = emptyList(),
+            pinnedRouteIds = emptySet(),
+            showAllSingleStopRoutes = false,
+            selectedJourneyIds = emptySet(),
+            inspectedRouteId = null,
+            isSheetDismissed = false,
+            directory = directory,
+            routeIndex = index,
+            pointSearchInput = PointSearchInput(
+                origin = gpsOriginB,
+                destination = destPin,
+                originRadiusMeters = 250,
+                destinationRadiusMeters = 250,
+                usesMyLocationForOrigin = true,
+            ),
+        )
+
+        assertTrue(stateA.pointSearch.isActive)
+        assertTrue(stateA.pointSearch.isReadyToRoute)
+        assertEquals(1, stateA.directJourneys.size)
+        val journey = stateA.directJourneys.first()
+        assertEquals("K304", journey.legs.first().route.shortName)
+        assertTrue(journey.usesNearbyOrigin)
+        assertTrue(journey.usesNearbyDestination)
+        assertTrue(journey.departureWalkMeters in 90.0..140.0)
+        assertTrue(journey.arrivalWalkMeters in 170.0..230.0)
+        assertEquals(setOf("sitp:S1", "sitp:S3"), stateA.activeEndpointStopKeys)
+        assertEquals(2, stateA.walkingConnectors.size)
+        // Minor GPS jitter must not change the camera key and fight user panning.
+        assertEquals(stateA.cameraBounds?.key, stateB.cameraBounds?.key)
+    }
+
+    @Test
+    fun findsTransferJourneysAcrossOriginAndDestinationRadiiAndRespectsRadiusChanges() {
+        val directory = buildSampleDirectory()
+        val index     = TransitRouteIndex(
+            version = "test",
+            routes = listOf(
+                route("leg1", "KL304", listOf("sitp:S1", "sitp:S4"), agency = TransitAgency.SITP_URBANO),
+                route("leg2", "K328", listOf("sitp:S4", "sitp:S3"), agency = TransitAgency.SITP_URBANO),
+            ),
+        )
+
+        val originPin = PointAnchor(longitude = -74.0700, latitude = 4.6305, label = "Origen A")
+        val destPin   = PointAnchor(longitude = -74.0700, latitude = 4.6100, label = "Destino B")
+
+        // Destination radius 100 m is too small to reach S3 (~200 m away).
+        val tooTight = TransitSelectionEngine.compute(
+            selectedStopKeys = emptyList(),
+            pinnedRouteIds = emptySet(),
+            showAllSingleStopRoutes = false,
+            selectedJourneyIds = emptySet(),
+            inspectedRouteId = null,
+            isSheetDismissed = false,
+            directory = directory,
+            routeIndex = index,
+            pointSearchInput = PointSearchInput(
+                origin = originPin,
+                destination = destPin,
+                originRadiusMeters = 200,
+                destinationRadiusMeters = 100,
+            ),
+        )
+
+        // Expanding destination radius to 300 m reaches S3 and unlocks KL304 -> K328 via S4.
+        val expanded = TransitSelectionEngine.compute(
+            selectedStopKeys = emptyList(),
+            pinnedRouteIds = emptySet(),
+            showAllSingleStopRoutes = false,
+            selectedJourneyIds = emptySet(),
+            inspectedRouteId = null,
+            isSheetDismissed = false,
+            directory = directory,
+            routeIndex = index,
+            pointSearchInput = PointSearchInput(
+                origin = originPin,
+                destination = destPin,
+                originRadiusMeters = 200,
+                destinationRadiusMeters = 300,
+            ),
+        )
+
+        assertTrue(tooTight.transferHubGroups.isEmpty())
+        assertEquals(1, expanded.transferHubGroups.size)
+        val hub = expanded.transferHubGroups.first()
+        assertEquals(listOf("sitp:S4"), hub.transferStops.map { it.stopKey })
+        assertEquals(listOf("KL304"), hub.legGroups[0].routes.map { it.shortName })
+        assertEquals(listOf("K328"), hub.legGroups[1].routes.map { it.shortName })
+        assertTrue(hub.usesNearbyOrigin)
+        assertTrue(hub.usesNearbyDestination)
+    }
+
     private fun buildSampleDirectory(): TransitStopDirectory {
         val tmStations = listOf(
             tmStation(1, "Estación Norte", lon = -74.0800, lat = 4.6200),
