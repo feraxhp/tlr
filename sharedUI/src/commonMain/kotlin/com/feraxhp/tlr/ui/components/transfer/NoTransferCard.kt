@@ -24,13 +24,13 @@ fun NoTransferCard(modifier: Modifier = Modifier) {
     ) {
         Icon(
             imageVector = Icons.Default.NoTransfer,
-            contentDescription = "No transfer",
+            contentDescription = "Sin transferencias",
             modifier = Modifier.align(Alignment.CenterHorizontally)
                 .padding(top = 32.dp, bottom = 8.dp)
                 .size(48.dp)
         )
         Text(
-            text = "No hay tranferencias disponibles",
+            text = "No hay transferencias disponibles",
             modifier = Modifier.align(Alignment.CenterHorizontally)
                 .padding(top = 8.dp, bottom = 32.dp)
         )

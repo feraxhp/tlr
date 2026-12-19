@@ -16,6 +16,7 @@ kotlin {
         compileSdk = 37
         minSdk = 23
         androidResources.enable = true
+        withHostTest {}
         compilerOptions { jvmTarget = JvmTarget.JVM_17 }
     }
 
@@ -40,6 +41,8 @@ kotlin {
             implementation(libs.navigation)
             implementation(libs.material.icons.extended)
             implementation(libs.kotlinx.serialization.json)
+            implementation(libs.maplibre.compose)
+            implementation(libs.ktor.client.core)
         }
 
         commonTest.dependencies {
@@ -49,8 +52,11 @@ kotlin {
         }
 
         androidMain.dependencies {
+            implementation(libs.androidx.activityCompose)
             implementation(libs.androidx.sqlite.bundled)
             implementation(libs.kotlinx.coroutines.android)
+            implementation(libs.ktor.client.okhttp)
+            runtimeOnly(libs.maplibre.compose.runtime.opengl.android)
         }
 
     }

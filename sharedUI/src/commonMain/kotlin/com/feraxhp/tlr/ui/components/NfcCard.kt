@@ -50,7 +50,7 @@ fun NfcCard(modifier: Modifier = Modifier, onClick: () -> Unit = {}) {
         ) {
             Icon(
                 imageVector = Icons.Default.Nfc,
-                contentDescription = "nfc disabled",
+                contentDescription = "NFC desactivado",
                 tint = contentColor,
                 modifier = Modifier.size(48.dp)
             )
