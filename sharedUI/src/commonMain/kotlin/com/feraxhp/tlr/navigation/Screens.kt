@@ -25,5 +25,15 @@ sealed class Screens : NavKey {
     }
 
     @Serializable
+    data class Settings(
+        val originX: Float      = 0f,
+        val originY: Float      = 0f,
+        val originSizePx: Float = 0f,
+    ) : Screens()
+
+    @Serializable
+    data object ThemeSettings : Screens()
+
+    @Serializable
     data object Error : Screens()
 }

@@ -28,12 +28,15 @@ import com.feraxhp.tlr.transit.favorites.FavoriteCandidate
 import com.feraxhp.tlr.transit.favorites.SavedJourneyLeg
 import com.feraxhp.tlr.transit.favorites.TransitFavorite
 import com.feraxhp.tlr.transit.realtime.TransitRealtimePreferences
+import com.feraxhp.tlr.transit.realtime.TransitRealtimeConfig
 import com.feraxhp.tlr.transit.realtime.ApproachingLegTarget
 import com.feraxhp.tlr.transit.realtime.KtorTransitRealtimeApi
 import com.feraxhp.tlr.transit.realtime.LiveBusGeoJsonBundle
 import com.feraxhp.tlr.transit.realtime.LiveBusCoordinator
 import com.feraxhp.tlr.transit.realtime.TransitRealtimeApi
 import com.feraxhp.tlr.transit.realtime.LiveBusFeedState
+import com.feraxhp.tlr.map.style.MapVisualPreferences
+import com.feraxhp.tlr.map.style.MapVisualSettings
 import com.feraxhp.tlr.transit.data.entities.SitpStopEntity
 import com.feraxhp.tlr.transit.DEFAULT_POINT_RADIUS_METERS
 import com.feraxhp.tlr.transit.loadBundledTransitRouteIndex
@@ -93,6 +96,22 @@ data class MapSearchResults(
     val isEmpty: Boolean get() = routes.isEmpty() && stops.isEmpty()
 }
 
+/**
+ * Lightweight count snapshot of locally cached transit datasets displayed in Settings.
+ */
+@Immutable
+data class TransitCacheSummary(
+    val tmStationsCount: Int   = 0,
+    val tmWagonsCount: Int     = 0,
+    val tmTrunkLinesCount: Int = 0,
+    val sitpStopsCount: Int    = 0,
+    val sitpZonesCount: Int    = 0,
+    val routesCount: Int       = 0,
+) {
+    val hasCachedData: Boolean
+        get() = (tmStationsCount > 0) || (sitpStopsCount > 0)
+}
+
 private data class SelectionInput(
     val selectedStopKeys: List<String>           = emptyList(),
     val pinnedRouteIds: Set<String>              = emptySet(),
@@ -122,10 +141,16 @@ private data class SelectionInput(
 class MapVM(
     private val repository: TransitRepository,
     realtimeApi: TransitRealtimeApi = KtorTransitRealtimeApi(),
-    realtimePreferences: TransitRealtimePreferences = TransitRealtimePreferences(),
+    private val realtimePreferences: TransitRealtimePreferences = TransitRealtimePreferences(),
+    private val mapVisualPreferences: MapVisualPreferences = MapVisualPreferences(),
     private val favoritesRepository: TransitFavoritesRepository = TransitFavoritesRepository(),
 ) : ViewModel() {
     val syncState: StateFlow<TransitSyncState> = repository.syncState
+
+    val mapVisualSettings: StateFlow<MapVisualSettings> = mapVisualPreferences.settingsFlow
+
+    private val _realtimeConfig = MutableStateFlow(realtimePreferences.loadConfig())
+    val realtimeConfig: StateFlow<TransitRealtimeConfig> = _realtimeConfig.asStateFlow()
 
     val favorites: StateFlow<List<TransitFavorite>> = favoritesRepository.favorites
 
@@ -157,10 +182,10 @@ class MapVM(
             initialValue = null,
         )
 
-    private val _showSitpZones = MutableStateFlow(false)
+    private val _showSitpZones = MutableStateFlow(mapVisualPreferences.settingsFlow.value.defaultShowSitpZones)
     val showSitpZones: StateFlow<Boolean> = _showSitpZones.asStateFlow()
 
-    private val _showTrunkLines = MutableStateFlow(true)
+    private val _showTrunkLines = MutableStateFlow(mapVisualPreferences.settingsFlow.value.defaultShowTrunkLines)
     val showTrunkLines: StateFlow<Boolean> = _showTrunkLines.asStateFlow()
 
     private val _searchQuery = MutableStateFlow("")
@@ -221,6 +246,38 @@ class MapVM(
             scope = viewModelScope,
             started = SharingStarted.Lazily,
             initialValue = TransitGeoJsonBundle(),
+        )
+
+    val transitCacheSummary: StateFlow<TransitCacheSummary> = combine(
+        combine(
+            repository.tmStations,
+            repository.tmWagons,
+            repository.tmTrunkLines,
+        ) { stations, wagons, trunks ->
+            Triple(stations.size, wagons.size, trunks.size)
+        },
+        combine(
+            activeSitpStops,
+            repository.sitpZones,
+            _routeIndex,
+        ) { sitpStops, sitpZones, routeIndex ->
+            Triple(sitpStops.size, sitpZones.size, routeIndex.routes.size)
+        },
+    ) { tmCounts, sitpCounts ->
+        TransitCacheSummary(
+            tmStationsCount = tmCounts.first,
+            tmWagonsCount = tmCounts.second,
+            tmTrunkLinesCount = tmCounts.third,
+            sitpStopsCount = sitpCounts.first,
+            sitpZonesCount = sitpCounts.second,
+            routesCount = sitpCounts.third,
+        )
+    }
+        .distinctUntilChanged()
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000),
+            initialValue = TransitCacheSummary(),
         )
 
     val selectionState: StateFlow<TransitSelectionState> = combine(
@@ -1183,6 +1240,58 @@ class MapVM(
 
     fun toggleTrunkLines() {
         _showTrunkLines.update { !it }
+    }
+
+    fun updateMapVisualSettings(transform: (MapVisualSettings) -> MapVisualSettings) {
+        val previous = mapVisualSettings.value
+        val updated  = mapVisualPreferences.update(transform)
+        if (updated.defaultShowTrunkLines != previous.defaultShowTrunkLines) {
+            _showTrunkLines.value = updated.defaultShowTrunkLines
+        }
+        if (updated.defaultShowSitpZones != previous.defaultShowSitpZones) {
+            _showSitpZones.value = updated.defaultShowSitpZones
+        }
+    }
+
+    fun resetMapVisualSettings() {
+        val defaults = mapVisualPreferences.resetToDefaults()
+        _showTrunkLines.value = defaults.defaultShowTrunkLines
+        _showSitpZones.value  = defaults.defaultShowSitpZones
+    }
+
+    fun setDataSaverMode(enabled: Boolean) {
+        realtimePreferences.dataSaverMode = enabled
+        _realtimeConfig.value = realtimePreferences.loadConfig()
+        liveBusCoordinator.onPreferencesUpdated()
+    }
+
+    fun setHeadContentLengthGuard(enabled: Boolean) {
+        realtimePreferences.useHeadContentLengthGuard = enabled
+        _realtimeConfig.value = realtimePreferences.loadConfig()
+        liveBusCoordinator.onPreferencesUpdated()
+    }
+
+    fun updateCustomRealtimeServer(
+        baseUrl: String?,
+        supportsRouteFiltering: Boolean,
+    ) {
+        realtimePreferences.customBaseUrl          = baseUrl
+        realtimePreferences.supportsRouteFiltering = supportsRouteFiltering
+        _realtimeConfig.value = realtimePreferences.loadConfig()
+        liveBusCoordinator.onPreferencesUpdated()
+    }
+
+    fun resetRealtimeServerToOfficial() {
+        realtimePreferences.customBaseUrl          = null
+        realtimePreferences.supportsRouteFiltering = false
+        _realtimeConfig.value = realtimePreferences.loadConfig()
+        liveBusCoordinator.onPreferencesUpdated()
+    }
+
+    fun checkTransitUpdates() {
+        viewModelScope.launch(Dispatchers.IO) {
+            repository.syncIfNeeded(force = false)
+        }
     }
 
     fun forceRefresh() {

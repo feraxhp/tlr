@@ -182,6 +182,7 @@ fun MapScreen(
     val liveBusGeoJson by mapVM.liveBusGeoJson.collectAsStateWithLifecycle()
     val showSitpZones by mapVM.showSitpZones.collectAsStateWithLifecycle()
     val showTrunkLines by mapVM.showTrunkLines.collectAsStateWithLifecycle()
+    val mapVisualSettings by mapVM.mapVisualSettings.collectAsStateWithLifecycle()
     val searchQuery by mapVM.searchQuery.collectAsStateWithLifecycle()
     val searchResults by mapVM.searchResults.collectAsStateWithLifecycle()
     val nearbyStops by mapVM.nearbyStops.collectAsStateWithLifecycle()
@@ -341,12 +342,19 @@ fun MapScreen(
         )
     }
 
-    val baseStyle = remember(colorScheme, parkRole.container, isDark, tileSource) {
+    val baseStyle = remember(
+        colorScheme,
+        parkRole.container,
+        isDark,
+        tileSource,
+        mapVisualSettings.show3dBuildings,
+    ) {
         MaterialMapStyle.build(
             colorScheme = colorScheme,
             parkGreenContainer = parkRole.container,
             isDark = isDark,
             tileSource = tileSource,
+            showBuildings = mapVisualSettings.show3dBuildings,
         )
     }
     val uiOptions = remember(loadColor) {
@@ -370,6 +378,7 @@ fun MapScreen(
             showSitpStops = !selectionState.isTmOnlyMode,
             loadDetailedStations = shouldLoadDetailedStations,
             loadSitpStops = shouldLoadSitpStops,
+            visualSettings = mapVisualSettings,
             userLocationGeoJson = userLocationGeoJson,
             selectionBundle = selectionGeoJson,
             selectedTmStationKeys = selectionState.selectedTmStationKeys,

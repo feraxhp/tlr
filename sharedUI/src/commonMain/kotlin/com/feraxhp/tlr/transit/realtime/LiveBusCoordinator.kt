@@ -152,6 +152,26 @@ class LiveBusCoordinator(
         }
     }
 
+    /**
+     * Resets cached HTTP validators (`ETag` / `Content-Length`) after GTFS-RT preferences
+     * change so the new endpoint, data-saver setting, or HEAD guard applies immediately.
+     */
+    fun onPreferencesUpdated() {
+        lastPositionsLength   = null
+        lastPositionsEtag     = null
+        lastTripUpdatesLength = null
+        lastTripUpdatesEtag   = null
+        consecutiveHeadSkips  = 0
+
+        val isCustom = preferences.loadConfig().isCustomServer
+        _feedState.value = _feedState.value.copy(isCustomServer = isCustom)
+
+        val routeIds = trackedRouteIdsFlow.value
+        if (routeIds.isNotEmpty() && _isForeground.value && !_isUserPaused.value) {
+            _manualRefreshSeq.value = _manualRefreshSeq.value + 1L
+        }
+    }
+
     fun close() {
         stopLoops()
         api.close()

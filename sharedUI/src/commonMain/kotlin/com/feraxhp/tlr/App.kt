@@ -40,12 +40,16 @@ import androidx.compose.ui.unit.dp
 import androidx.navigation3.runtime.NavBackStack
 import androidx.navigation3.runtime.NavKey
 
+import com.feraxhp.ktheme.settings.LocalThemeSettingsStrings
 import com.feraxhp.navigation.Navigator
 import com.feraxhp.navigation.push
 import com.feraxhp.ktheme.DynamicTheme
 
+import com.feraxhp.tlr.ui.theme.SpanishThemeSettingsStrings
 import com.feraxhp.tlr.ui.components.navigation.FloatingNavBar
 import com.feraxhp.tlr.ui.components.navigation.FloatingNavTab
+import com.feraxhp.tlr.navigation.entries.themeSettingsEntry
+import com.feraxhp.tlr.navigation.entries.settingsEntry
 import com.feraxhp.tlr.ui.components.transfer.NoTransferCard
 import com.feraxhp.tlr.ui.components.transfer.TransferChip
 import com.feraxhp.tlr.navigation.entries.historyEntry
@@ -80,12 +84,14 @@ fun App(
 ) = DynamicTheme {
     if (readVM == null || mapVM == null) return@DynamicTheme
 
-    val backStack = rememberSaveableNavBackStack(Home)
-    val currentScreen = backStack.lastOrNull()
+    val backStack       = rememberSaveableNavBackStack(Home)
+    val currentScreen   = backStack.lastOrNull()
     val showFloatingBar = currentScreen == Home
-    val selectedTab = if (currentScreen == Screens.Map) FloatingNavTab.Map else FloatingNavTab.Home
+    val isSettingsFlow  = (currentScreen is Screens.Settings) || (currentScreen == Screens.ThemeSettings)
+    val selectedTab     = if (currentScreen == Screens.Map) FloatingNavTab.Map else FloatingNavTab.Home
 
     CompositionLocalProvider(
+        LocalThemeSettingsStrings provides SpanishThemeSettingsStrings,
         LocalReadVM provides readVM,
         LocalMapVM provides mapVM,
     ) {
@@ -94,10 +100,13 @@ fun App(
                 homeEntry()
                 mapEntry()
                 historyEntry()
+                settingsEntry()
+                themeSettingsEntry()
                 entry<Screens.Error> { Text("¿Te perdiste?") }
             }
 
-            // Rendered above Navigator so MapScreen rises underneath while the bar fades downward.
+            // Rendered above Navigator so MapScreen rises underneath while the bar fades downward,
+            // and softly fades out in place when the gear button morphs into SettingsScreen.
             AnimatedVisibility(
                 visible = showFloatingBar,
                 enter = slideInVertically(
@@ -106,15 +115,19 @@ fun App(
                 ) + fadeIn(
                     animationSpec = tween(durationMillis = 260, delayMillis = 60, easing = FastOutSlowInEasing),
                 ),
-                exit = slideOutVertically(
-                    animationSpec = tween(durationMillis = 300, easing = FastOutLinearInEasing),
-                    targetOffsetY = { it },
-                ) + fadeOut(
-                    animationSpec = tween(durationMillis = 240, easing = FastOutLinearInEasing),
-                ),
+                exit = if (isSettingsFlow) {
+                    fadeOut(animationSpec = tween(durationMillis = 120, easing = FastOutLinearInEasing))
+                } else {
+                    slideOutVertically(
+                        animationSpec = tween(durationMillis = 300, easing = FastOutLinearInEasing),
+                        targetOffsetY = { it },
+                    ) + fadeOut(
+                        animationSpec = tween(durationMillis = 240, easing = FastOutLinearInEasing),
+                    )
+                },
                 modifier = Modifier.align(Alignment.BottomCenter),
             ) {
-                val isAnimatingBar = transition.isRunning
+                val isAnimatingBar = transition.isRunning && !isSettingsFlow
                 Box(
                     modifier = if (isAnimatingBar) {
                         Modifier
@@ -140,6 +153,17 @@ fun App(
                         onMapClick = {
                             if (backStack.lastOrNull() != Screens.Map) {
                                 backStack.push(Screens.Map)
+                            }
+                        },
+                        onSettingsClick = { originCenter, originSizePx ->
+                            if (backStack.lastOrNull() !is Screens.Settings) {
+                                backStack.push(
+                                    Screens.Settings(
+                                        originX = originCenter.x,
+                                        originY = originCenter.y,
+                                        originSizePx = originSizePx,
+                                    ),
+                                )
                             }
                         },
                     )

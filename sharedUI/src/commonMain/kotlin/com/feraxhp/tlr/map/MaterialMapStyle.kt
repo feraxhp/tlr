@@ -37,6 +37,7 @@ object MaterialMapStyle {
         parkGreenContainer: Color,
         isDark: Boolean,
         tileSource: TileSourceConfig = BogotaMapConfig.defaultTileSource,
+        showBuildings: Boolean = true,
     ): BaseStyle.Json {
         val palette = colorScheme.toMapPalette(
             parkGreenContainer = parkGreenContainer,
@@ -61,7 +62,9 @@ object MaterialMapStyle {
                 addLandLayers(source, palette)
                 addWaterLayers(source, palette)
                 addAerowayLayers(source, palette)
-                addBuildingLayer(source, palette)
+                if (showBuildings) {
+                    addBuildingLayer(source, palette)
+                }
                 addPedestrianTunnelLayers(source, palette)
                 addRoadLayers(source, palette, isDark)
                 addRailLayers(source, palette)

@@ -180,11 +180,14 @@ fun TransitLayers(
     showSitpStops: Boolean = true,
     loadDetailedStations: Boolean = true,
     loadSitpStops: Boolean = true,
+    visualSettings: MapVisualSettings = MapVisualSettings(),
     userLocationGeoJson: String = EMPTY_GEOJSON,
     selectionBundle: SelectionGeoJsonBundle = SelectionGeoJsonBundle(),
     selectedTmStationKeys: Set<String> = emptySet(),
     transferTmStationKeys: Set<String> = emptySet(),
 ) {
+    val safeSettings          = visualSettings.sanitized()
+    val showBadges            = loadDetailedStations && safeSettings.showStationBadges
     val sitpZonesSource       = rememberGeoJsonSource(data = GeoJsonData.JsonString(if (showSitpZones) bundle.sitpZonesJson else EMPTY_GEOJSON))
     val sitpZoneLabelsSource  = rememberGeoJsonSource(data = GeoJsonData.JsonString(if (showSitpZones) bundle.sitpZoneLabelsJson else EMPTY_GEOJSON))
     val tmTrunkLinesSource    = rememberGeoJsonSource(data = GeoJsonData.JsonString(if (showTrunkLines) bundle.tmTrunkLinesJson else EMPTY_GEOJSON))
@@ -197,14 +200,15 @@ fun TransitLayers(
     val tmOverviewSource      = rememberGeoJsonSource(data = GeoJsonData.JsonString(bundle.tmOverviewJson))
     val tmGeometrySource      = rememberGeoJsonSource(data = GeoJsonData.JsonString(if (loadDetailedStations) bundle.tmGeometryJson else EMPTY_GEOJSON))
     val tmWagonLabelsSource   = rememberGeoJsonSource(data = GeoJsonData.JsonString(if (loadDetailedStations) bundle.tmWagonLabelsJson else EMPTY_GEOJSON))
-    val tmZoneBadgesSource    = rememberGeoJsonSource(data = GeoJsonData.JsonString(if (loadDetailedStations) bundle.tmZoneBadgesJson else EMPTY_GEOJSON))
-    val tmAmenitiesSource     = rememberGeoJsonSource(data = GeoJsonData.JsonString(if (loadDetailedStations) bundle.tmAmenitiesJson else EMPTY_GEOJSON))
+    val tmZoneBadgesSource    = rememberGeoJsonSource(data = GeoJsonData.JsonString(if (showBadges) bundle.tmZoneBadgesJson else EMPTY_GEOJSON))
+    val tmAmenitiesSource     = rememberGeoJsonSource(data = GeoJsonData.JsonString(if (showBadges) bundle.tmAmenitiesJson else EMPTY_GEOJSON))
     val userLocationSource    = rememberGeoJsonSource(data = GeoJsonData.JsonString(userLocationGeoJson))
 
     SitpZonesOverlayLayers(
         zonesSource = sitpZonesSource,
         labelsSource = sitpZoneLabelsSource,
         visible = showSitpZones,
+        fillOpacity = safeSettings.sitpZonesOpacity,
         fallbackColor = colors.sitp,
         labelTextColor = colors.zoneLabelText,
         labelHaloColor = colors.dotHalo,
@@ -213,6 +217,7 @@ fun TransitLayers(
     TransMilenioTrunkLinesLayer(
         source = tmTrunkLinesSource,
         visible = showTrunkLines,
+        lineOpacity = safeSettings.trunkLinesOpacity,
         fallbackColor = colors.wagon,
     )
 
@@ -237,6 +242,7 @@ fun TransitLayers(
     SitpStopsLayer(
         source = sitpSource,
         visible = showSitpStops && loadSitpStops,
+        appearAtZoom = safeSettings.sitpStopsMinZoom,
         sitpColor = colors.sitp,
         strokeColor = colors.dotHalo,
     )
@@ -245,12 +251,16 @@ fun TransitLayers(
         source = tmGeometrySource,
         colors = colors,
         isDark = isDark,
+        appearAtZoom = safeSettings.footprints3dMinZoom,
+        enable3dExtrusions = safeSettings.show3dBuildings,
         selectedStationKeys = selectedTmStationKeys,
         transferStationKeys = transferTmStationKeys,
     )
 
     TransMilenioOverviewDotLayers(
         source = tmOverviewSource,
+        stationMinZoom = safeSettings.tmStationsMinZoom,
+        footprintAppearZoom = safeSettings.footprints3dMinZoom,
         fallbackColor = colors.wagon,
         strokeColor = colors.dotHalo,
     )
@@ -268,11 +278,12 @@ fun TransitLayers(
 
     TransMilenioZoneBadgeLayers(
         source = tmZoneBadgesSource,
+        visible = showBadges,
         fallbackColor = colors.wagon,
         strokeColor = colors.dotHalo,
     )
 
-    if (loadDetailedStations) {
+    if (showBadges) {
         TransMilenioAmenityLayers(
             source = tmAmenitiesSource,
             badgeColor = colors.amenityBadge,
@@ -301,11 +312,15 @@ private fun SitpZonesOverlayLayers(
     zonesSource: GeoJsonSource,
     labelsSource: GeoJsonSource,
     visible: Boolean,
+    fillOpacity: Float,
     fallbackColor: Color,
     labelTextColor: Color,
     labelHaloColor: Color,
 ) {
     val zonesConfig = TransitOverlayConfig.Sitp.Zones
+    val scaledOutlineOpacity = (
+        (fillOpacity / zonesConfig.fillOpacity.coerceAtLeast(0.05f)) * zonesConfig.outlineOpacity
+    ).coerceIn(0.18f, 0.95f)
     val zoneColor   = TransitZoneColors.colorExpression(
         zoneLetter = feature["zoneLetter"].asString(const("")),
         fallback = fallbackColor,
@@ -319,7 +334,7 @@ private fun SitpZonesOverlayLayers(
         opacity = interpolate(
             type = linear(),
             input = zoom(),
-            zonesConfig.fadeOutStartZoom to const(zonesConfig.fillOpacity),
+            zonesConfig.fadeOutStartZoom to const(fillOpacity),
             zonesConfig.fadeOutEndZoom to const(zonesConfig.fillMinOpacity),
         ),
     )
@@ -332,7 +347,7 @@ private fun SitpZonesOverlayLayers(
         opacity = interpolate(
             type = linear(),
             input = zoom(),
-            zonesConfig.fadeOutStartZoom to const(zonesConfig.outlineOpacity),
+            zonesConfig.fadeOutStartZoom to const(scaledOutlineOpacity),
             zonesConfig.fadeOutEndZoom to const(zonesConfig.outlineMinOpacity),
         ),
         width = interpolate(
@@ -376,6 +391,7 @@ private fun SitpZonesOverlayLayers(
 private fun TransMilenioTrunkLinesLayer(
     source: GeoJsonSource,
     visible: Boolean,
+    lineOpacity: Float,
     fallbackColor: Color,
 ) {
     val lineConfig = TransitOverlayConfig.TransMilenio.TrunkLines
@@ -397,7 +413,7 @@ private fun TransMilenioTrunkLinesLayer(
             type = linear(),
             input = zoom(),
             lineConfig.minZoom to const(0f),
-            fadeEnd to const(lineConfig.opacity),
+            fadeEnd to const(lineOpacity),
         ),
         width = interpolate(
             type = linear(),
@@ -414,17 +430,19 @@ private fun TransMilenioTrunkLinesLayer(
 private fun SitpStopsLayer(
     source: GeoJsonSource,
     visible: Boolean,
+    appearAtZoom: Float,
     sitpColor: Color,
     strokeColor: Color,
 ) {
     val sitpConfig    = TransitOverlayConfig.Sitp
     val outlineConfig = TransitOverlayConfig.DotOutline
-    val sitpFadeEnd   = sitpConfig.appearAtZoom + sitpConfig.fadeInOverZoomLevels
+    val safeAppear    = appearAtZoom.coerceIn(MapVisualSettings.SITP_STOPS_MIN_ZOOM_RANGE)
+    val sitpFadeEnd   = safeAppear + sitpConfig.fadeInOverZoomLevels
 
     val sitpOpacity = interpolate(
         type = linear(),
         input = zoom(),
-        sitpConfig.appearAtZoom to const(0f),
+        safeAppear to const(0f),
         sitpFadeEnd to const(sitpConfig.maxOpacity),
     )
 
@@ -432,7 +450,7 @@ private fun SitpStopsLayer(
         id = LAYER_SITP_STOPS,
         source = source,
         visible = visible,
-        minZoom = sitpConfig.appearAtZoom,
+        minZoom = safeAppear,
         color = const(sitpColor),
         strokeColor = const(strokeColor),
         opacity = sitpOpacity,
@@ -440,7 +458,7 @@ private fun SitpStopsLayer(
         radius = interpolate(
             type = exponential(sitpConfig.radiusScaleCurve),
             input = zoom(),
-            sitpConfig.appearAtZoom to const(sitpConfig.radiusWhenAppearing),
+            safeAppear to const(sitpConfig.radiusWhenAppearing),
             16f to const(sitpConfig.radiusAtZoom16),
             17.5f to const(sitpConfig.radiusAtZoom17_5),
             19f to const(sitpConfig.radiusAtZoom19),
@@ -448,7 +466,7 @@ private fun SitpStopsLayer(
         strokeWidth = interpolate(
             type = linear(),
             input = zoom(),
-            sitpConfig.appearAtZoom to const(outlineConfig.widthAtCityZoom),
+            safeAppear to const(outlineConfig.widthAtCityZoom),
             17f to const(outlineConfig.widthAtNeighborhoodZoom),
             19f to const(outlineConfig.widthAtStreetZoom),
         ),
@@ -461,11 +479,14 @@ private fun TransMilenioFootprintLayers(
     source: GeoJsonSource,
     colors: TransitColors,
     isDark: Boolean,
+    appearAtZoom: Float,
+    enable3dExtrusions: Boolean,
     selectedStationKeys: Set<String>,
     transferStationKeys: Set<String>,
 ) {
     val footprintConfig   = TransitOverlayConfig.TransMilenio.Footprint
-    val footprintFadeEnd  = footprintConfig.appearAtZoom + footprintConfig.fadeInOverZoomLevels
+    val safeAppear        = appearAtZoom.coerceIn(MapVisualSettings.FOOTPRINTS_3D_MIN_ZOOM_RANGE)
+    val footprintFadeEnd  = safeAppear + footprintConfig.fadeInOverZoomLevels
     val structureOpacity  = if (isDark) footprintConfig.structureOpacityDark else footprintConfig.structureOpacityLight
     val entranceOpacity   = if (isDark) footprintConfig.entranceOpacityDark else footprintConfig.entranceOpacityLight
     val walkwayOpacity    = if (isDark) footprintConfig.walkwayOpacityDark else footprintConfig.walkwayOpacityLight
@@ -476,13 +497,13 @@ private fun TransMilenioFootprintLayers(
     val outlineOpacity = interpolate(
         type = linear(),
         input = zoom(),
-        footprintConfig.appearAtZoom to const(0f),
+        safeAppear to const(0f),
         footprintFadeEnd to const(footprintConfig.outlineOpacity),
     )
     val outlineWidth = interpolate(
         type = linear(),
         input = zoom(),
-        footprintConfig.appearAtZoom to const(footprintConfig.outlineWidthMin),
+        safeAppear to const(footprintConfig.outlineWidthMin),
         18f to const(footprintConfig.outlineWidthMax),
     )
 
@@ -491,13 +512,13 @@ private fun TransMilenioFootprintLayers(
     FillLayer(
         id = LAYER_TM_TUNNEL_FILL,
         source = source,
-        minZoom = footprintConfig.appearAtZoom,
+        minZoom = safeAppear,
         filter = categoryExpr eq const("tunnel"),
         color = const(colors.tunnel),
         opacity = interpolate(
             type = linear(),
             input = zoom(),
-            footprintConfig.appearAtZoom to const(0f),
+            safeAppear to const(0f),
             footprintFadeEnd to const(tunnelFillOpacity),
         ),
     )
@@ -505,14 +526,14 @@ private fun TransMilenioFootprintLayers(
     LineLayer(
         id = LAYER_TM_TUNNEL_OUTLINE,
         source = source,
-        minZoom = footprintConfig.appearAtZoom,
+        minZoom = safeAppear,
         filter = categoryExpr eq const("tunnel"),
         color = const(colors.tunnel),
         dasharray = const(footprintConfig.tunnelDashPattern),
         opacity = interpolate(
             type = linear(),
             input = zoom(),
-            footprintConfig.appearAtZoom to const(0f),
+            safeAppear to const(0f),
             footprintFadeEnd to const(footprintConfig.tunnelOutlineOpacity),
         ),
         width = outlineWidth,
@@ -522,7 +543,7 @@ private fun TransMilenioFootprintLayers(
     LineLayer(
         id = LAYER_TM_FOOTPRINT_OUTLINE,
         source = source,
-        minZoom = footprintConfig.appearAtZoom,
+        minZoom = safeAppear,
         filter = categoryExpr neq const("tunnel"),
         color = switch(
             input = categoryExpr,
@@ -536,19 +557,19 @@ private fun TransMilenioFootprintLayers(
         width = outlineWidth,
     )
 
-    // 3. Low covered internal walkways between wagons (`Transicion`, 2.2m).
+    // 3. Low covered internal walkways between wagons (`Transicion`, 2.2m when 3D is active).
     FillExtrusionLayer(
         id = LAYER_TM_WALKWAY_3D,
         source = source,
-        minZoom = footprintConfig.appearAtZoom,
+        minZoom = safeAppear,
         filter = categoryExpr eq const("walkway"),
         color = const(colors.walkway),
-        height = feature["heightMeters"].asNumber(const(2.2f)),
-        verticalGradient = const(true),
+        height = if (enable3dExtrusions) feature["heightMeters"].asNumber(const(2.2f)) else const(0f),
+        verticalGradient = const(enable3dExtrusions),
         opacity = interpolate(
             type = linear(),
             input = zoom(),
-            footprintConfig.appearAtZoom to const(0f),
+            safeAppear to const(0f),
             footprintFadeEnd to const(walkwayOpacity),
         ),
     )
@@ -557,7 +578,7 @@ private fun TransMilenioFootprintLayers(
     FillExtrusionLayer(
         id = LAYER_TM_STRUCTURE_3D,
         source = source,
-        minZoom = footprintConfig.appearAtZoom,
+        minZoom = safeAppear,
         filter = any(
             categoryExpr eq const("wagon"),
             categoryExpr eq const("platform"),
@@ -569,12 +590,12 @@ private fun TransMilenioFootprintLayers(
             case(label = "building", output = const(colors.building)),
             fallback = const(colors.wagon),
         ),
-        height = feature["heightMeters"].asNumber(const(4.2f)),
-        verticalGradient = const(true),
+        height = if (enable3dExtrusions) feature["heightMeters"].asNumber(const(4.2f)) else const(0f),
+        verticalGradient = const(enable3dExtrusions),
         opacity = interpolate(
             type = linear(),
             input = zoom(),
-            footprintConfig.appearAtZoom to const(0f),
+            safeAppear to const(0f),
             footprintFadeEnd to const(structureOpacity),
         ),
     )
@@ -583,15 +604,15 @@ private fun TransMilenioFootprintLayers(
     FillExtrusionLayer(
         id = LAYER_TM_ENTRANCE_3D,
         source = source,
-        minZoom = footprintConfig.appearAtZoom,
+        minZoom = safeAppear,
         filter = categoryExpr eq const("entrance"),
         color = const(colors.entrance),
-        height = feature["heightMeters"].asNumber(const(3.6f)),
-        verticalGradient = const(true),
+        height = if (enable3dExtrusions) feature["heightMeters"].asNumber(const(3.6f)) else const(0f),
+        verticalGradient = const(enable3dExtrusions),
         opacity = interpolate(
             type = linear(),
             input = zoom(),
-            footprintConfig.appearAtZoom to const(0f),
+            safeAppear to const(0f),
             footprintFadeEnd to const(entranceOpacity),
         ),
     )
@@ -602,7 +623,7 @@ private fun TransMilenioFootprintLayers(
         LineLayer(
             id = LAYER_TM_TRANSFER_OUTLINE,
             source = source,
-            minZoom = footprintConfig.appearAtZoom,
+            minZoom = safeAppear,
             filter = transferFilter,
             color = const(colors.transferHighlight),
             width = const(footprintConfig.selectedOutlineWidth),
@@ -611,11 +632,11 @@ private fun TransMilenioFootprintLayers(
         FillExtrusionLayer(
             id = LAYER_TM_TRANSFER_EXTRUSION,
             source = source,
-            minZoom = footprintConfig.appearAtZoom,
+            minZoom = safeAppear,
             filter = transferFilter and (categoryExpr neq const("tunnel")),
             color = const(colors.transferHighlight),
-            height = feature["heightMeters"].asNumber(const(4.2f)),
-            verticalGradient = const(true),
+            height = if (enable3dExtrusions) feature["heightMeters"].asNumber(const(4.2f)) else const(0f),
+            verticalGradient = const(enable3dExtrusions),
             opacity = const(footprintConfig.selectedExtrusionOpacity),
         )
     }
@@ -626,7 +647,7 @@ private fun TransMilenioFootprintLayers(
         LineLayer(
             id = LAYER_TM_SELECTED_OUTLINE,
             source = source,
-            minZoom = footprintConfig.appearAtZoom,
+            minZoom = safeAppear,
             filter = selectedFilter,
             color = const(colors.selectedHighlight),
             width = const(footprintConfig.selectedOutlineWidth),
@@ -635,11 +656,11 @@ private fun TransMilenioFootprintLayers(
         FillExtrusionLayer(
             id = LAYER_TM_SELECTED_EXTRUSION,
             source = source,
-            minZoom = footprintConfig.appearAtZoom,
+            minZoom = safeAppear,
             filter = selectedFilter and (categoryExpr neq const("tunnel")),
             color = const(colors.selectedHighlight),
-            height = feature["heightMeters"].asNumber(const(4.2f)),
-            verticalGradient = const(true),
+            height = if (enable3dExtrusions) feature["heightMeters"].asNumber(const(4.2f)) else const(0f),
+            verticalGradient = const(enable3dExtrusions),
             opacity = const(footprintConfig.selectedExtrusionOpacity),
         )
     }
@@ -812,6 +833,8 @@ private fun SelectionStopHighlightLayers(
 @MaplibreComposable
 private fun TransMilenioOverviewDotLayers(
     source: GeoJsonSource,
+    stationMinZoom: Float,
+    footprintAppearZoom: Float,
     fallbackColor: Color,
     strokeColor: Color,
 ) {
@@ -819,9 +842,14 @@ private fun TransMilenioOverviewDotLayers(
     val footprintConfig = TransitOverlayConfig.TransMilenio.Footprint
     val outlineConfig   = TransitOverlayConfig.DotOutline
 
-    val dotFadeInEnd = (tmConfig.stationDotMinZoom + tmConfig.dotFadeInOverZoomLevels)
-        .coerceAtMost(footprintConfig.appearAtZoom - 0.1f)
-    val footprintFadeEnd = footprintConfig.appearAtZoom + footprintConfig.fadeInOverZoomLevels
+    val safeMinZoom      = stationMinZoom.coerceIn(MapVisualSettings.TM_STATIONS_MIN_ZOOM_RANGE)
+    val safeFootprintMin = footprintAppearZoom
+        .coerceIn(MapVisualSettings.FOOTPRINTS_3D_MIN_ZOOM_RANGE)
+        .coerceAtLeast(safeMinZoom + MapVisualSettings.MIN_DOT_TO_FOOTPRINT_ZOOM_GAP)
+    val dotFadeInEnd     = (safeMinZoom + tmConfig.dotFadeInOverZoomLevels)
+        .coerceAtMost(safeFootprintMin - 0.1f)
+    val footprintFadeEnd = safeFootprintMin + footprintConfig.fadeInOverZoomLevels
+    val radiusMidZoom    = (safeMinZoom + footprintFadeEnd) * 0.5f
 
     val stationZoneColor = TransitZoneColors.colorExpression(
         zoneLetter = feature["zoneLetter"].asString(const("")),
@@ -831,16 +859,16 @@ private fun TransMilenioOverviewDotLayers(
     val overviewOpacity = interpolate(
         type = linear(),
         input = zoom(),
-        tmConfig.stationDotMinZoom to const(0f),
+        safeMinZoom to const(0f),
         dotFadeInEnd to const(1f),
-        footprintConfig.appearAtZoom to const(1f),
+        safeFootprintMin to const(1f),
         footprintFadeEnd to const(0f),
     )
 
     val fallbackOpacity = interpolate(
         type = linear(),
         input = zoom(),
-        tmConfig.stationDotMinZoom to const(0f),
+        safeMinZoom to const(0f),
         dotFadeInEnd to const(1f),
     )
 
@@ -848,7 +876,7 @@ private fun TransMilenioOverviewDotLayers(
     CircleLayer(
         id = LAYER_TM_STATIONS_OVERVIEW,
         source = source,
-        minZoom = tmConfig.stationDotMinZoom,
+        minZoom = safeMinZoom,
         maxZoom = footprintFadeEnd,
         filter = feature["hasFootprint"].asBoolean(const(false)) eq const(true),
         color = stationZoneColor,
@@ -858,14 +886,14 @@ private fun TransMilenioOverviewDotLayers(
         radius = interpolate(
             type = exponential(tmConfig.radiusScaleCurve),
             input = zoom(),
-            tmConfig.stationDotMinZoom to const(tmConfig.stationRadiusAtMinZoom),
-            13f to const(tmConfig.stationRadiusAtZoom13),
+            safeMinZoom to const(tmConfig.stationRadiusAtMinZoom),
+            radiusMidZoom to const(tmConfig.stationRadiusAtZoom13),
             footprintFadeEnd to const(tmConfig.stationRadiusBeforeFootprint),
         ),
         strokeWidth = interpolate(
             type = linear(),
             input = zoom(),
-            tmConfig.stationDotMinZoom to const(outlineConfig.widthAtCityZoom),
+            safeMinZoom to const(outlineConfig.widthAtCityZoom),
             footprintFadeEnd to const(outlineConfig.widthAtNeighborhoodZoom),
         ),
     )
@@ -874,7 +902,7 @@ private fun TransMilenioOverviewDotLayers(
     CircleLayer(
         id = LAYER_TM_STATIONS_FALLBACK,
         source = source,
-        minZoom = tmConfig.stationDotMinZoom,
+        minZoom = safeMinZoom,
         filter = feature["hasFootprint"].asBoolean(const(false)) eq const(false),
         color = stationZoneColor,
         strokeColor = const(strokeColor),
@@ -883,15 +911,15 @@ private fun TransMilenioOverviewDotLayers(
         radius = interpolate(
             type = exponential(tmConfig.radiusScaleCurve),
             input = zoom(),
-            tmConfig.stationDotMinZoom to const(tmConfig.stationRadiusAtMinZoom),
-            13f to const(tmConfig.stationRadiusAtZoom13),
+            safeMinZoom to const(tmConfig.stationRadiusAtMinZoom),
+            radiusMidZoom to const(tmConfig.stationRadiusAtZoom13),
             footprintFadeEnd to const(tmConfig.stationRadiusBeforeFootprint),
             18f to const(tmConfig.fallbackStationRadiusAtStreet),
         ),
         strokeWidth = interpolate(
             type = linear(),
             input = zoom(),
-            tmConfig.stationDotMinZoom to const(outlineConfig.widthAtCityZoom),
+            safeMinZoom to const(outlineConfig.widthAtCityZoom),
             footprintFadeEnd to const(outlineConfig.widthAtNeighborhoodZoom),
             18f to const(outlineConfig.widthAtStreetZoom),
         ),
@@ -939,6 +967,7 @@ private fun TransMilenioWagonLabelLayer(
 @MaplibreComposable
 private fun TransMilenioZoneBadgeLayers(
     source: GeoJsonSource,
+    visible: Boolean,
     fallbackColor: Color,
     strokeColor: Color,
 ) {
@@ -957,6 +986,7 @@ private fun TransMilenioZoneBadgeLayers(
     CircleLayer(
         id = LAYER_TM_ZONE_BADGE_CIRCLES,
         source = source,
+        visible = visible,
         minZoom = badgeConfig.appearAtZoom,
         color = TransitZoneColors.colorExpression(zoneLetter, fallback = fallbackColor),
         strokeColor = const(strokeColor),
@@ -976,6 +1006,7 @@ private fun TransMilenioZoneBadgeLayers(
     SymbolLayer(
         id = LAYER_TM_ZONE_BADGE_LABELS,
         source = source,
+        visible = visible,
         minZoom = badgeConfig.appearAtZoom,
         textField = zoneLetter.cast(),
         textFont = const(listOf(MapFonts.BOLD)),

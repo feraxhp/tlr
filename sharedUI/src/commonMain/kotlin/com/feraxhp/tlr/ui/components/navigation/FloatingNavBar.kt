@@ -34,10 +34,16 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.material.icons.Icons
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.Composable
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.ui.Alignment
@@ -71,7 +77,7 @@ fun FloatingNavBar(
     onHomeClick: () -> Unit,
     onMapClick: () -> Unit,
     modifier: Modifier = Modifier,
-    onSettingsClick: () -> Unit = {},
+    onSettingsClick: (originCenter: Offset, originSizePx: Float) -> Unit = { _, _ -> },
 ) {
     val colorScheme    = MaterialTheme.colorScheme
     val haptic         = LocalHapticFeedback.current
@@ -80,6 +86,9 @@ fun FloatingNavBar(
 
     val settingsInteraction = remember { MutableInteractionSource() }
     val settingsPressed by settingsInteraction.collectIsPressedAsState()
+    var settingsCenter  by remember { mutableStateOf(Offset.Zero) }
+    var settingsSizePx  by remember { mutableFloatStateOf(0f) }
+
     val settingsScale by animateFloatAsState(
         targetValue = if (settingsPressed) 0.92f else 1f,
         animationSpec = spring(
@@ -136,11 +145,16 @@ fun FloatingNavBar(
         Surface(
             onClick = {
                 haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
-                onSettingsClick()
+                onSettingsClick(settingsCenter, settingsSizePx)
             },
             interactionSource = settingsInteraction,
             modifier = Modifier
                 .size(BarHeight)
+                .onGloballyPositioned { coordinates ->
+                    val bounds = coordinates.boundsInRoot()
+                    settingsCenter = bounds.center
+                    settingsSizePx = bounds.width
+                }
                 .graphicsLayer {
                     scaleX = settingsScale
                     scaleY = settingsScale
