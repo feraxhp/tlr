@@ -1,5 +1,7 @@
 package com.feraxhp.tlr.transit
 
+import com.feraxhp.tlr.transit.favorites.SavedJourneyLeg
+
 
 private const val METERS_PER_DEG_LAT     = 111_320.0
 private const val METERS_PER_DEG_LON_BOG = 110_950.0
@@ -27,6 +29,7 @@ object TransitSelectionEngine {
         pointSearchInput: PointSearchInput? = null,
         activeJourneyId: String? = null,
         activeJourneyLegRouteOverrides: Map<Int, String> = emptyMap(),
+        savedJourneyLegs: List<SavedJourneyLeg> = emptyList(),
     ): TransitSelectionState {
         val isReady       = routeIndex.routes.isNotEmpty()
         val selectedStops = selectedStopKeys.mapNotNull(directory::resolveStop)
@@ -93,6 +96,8 @@ object TransitSelectionEngine {
                 directJourneys = baseState.directJourneys,
                 transferHubGroups = baseState.transferHubGroups,
                 directory = directory,
+                routeIndex = routeIndex,
+                savedJourneyLegs = savedJourneyLegs,
             )
         } else {
             null

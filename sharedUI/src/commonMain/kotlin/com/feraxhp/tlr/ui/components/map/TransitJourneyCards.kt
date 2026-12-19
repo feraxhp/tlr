@@ -1,14 +1,15 @@
 package com.feraxhp.tlr.ui.components.map
 
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.Row
 import androidx.compose.material.icons.automirrored.rounded.DirectionsWalk
@@ -32,8 +33,10 @@ import androidx.compose.ui.unit.dp
 import com.feraxhp.tlr.transit.TransferHubGroup
 import com.feraxhp.tlr.transit.TransferLegGroup
 import com.feraxhp.tlr.transit.JourneyOption
+import com.feraxhp.tlr.transit.TransitRoute
 
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun DirectJourneyCard(
     journey: JourneyOption,
@@ -41,6 +44,8 @@ internal fun DirectJourneyCard(
     isExplicitPick: Boolean,
     onCardClick: () -> Unit,
     onPillClick: () -> Unit,
+    onCardLongClick: (() -> Unit)? = null,
+    onPillLongClick: (() -> Unit)? = null,
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val leg         = journey.legs.first()
@@ -65,7 +70,10 @@ internal fun DirectJourneyCard(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(14.dp))
-            .clickable(onClick = onCardClick),
+            .combinedClickable(
+                onClick = onCardClick,
+                onLongClick = onCardLongClick,
+            ),
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -76,6 +84,7 @@ internal fun DirectJourneyCard(
                 shortName = leg.route.shortName,
                 colorHex = leg.route.colorHex,
                 onClick = onPillClick,
+                onLongClick = onPillLongClick,
             )
 
             Column(
@@ -143,7 +152,7 @@ internal fun DirectJourneyCard(
  * Grouped transfer hub card uniting every route serving the same transfer station(s) into
  * one scannable card, with clickable route pills per stage.
  */
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
 @Composable
 internal fun TransferHubCard(
     group: TransferHubGroup,
@@ -152,6 +161,8 @@ internal fun TransferHubCard(
     transferAccentColor: Color,
     onCardClick: () -> Unit,
     onPillClick: (String) -> Unit,
+    onCardLongClick: (() -> Unit)? = null,
+    onPillLongClick: ((TransitRoute) -> Unit)? = null,
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val container   = if (isActiveOnMap) {
@@ -174,7 +185,10 @@ internal fun TransferHubCard(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(16.dp))
-            .clickable(onClick = onCardClick),
+            .combinedClickable(
+                onClick = onCardClick,
+                onLongClick = onCardLongClick,
+            ),
     ) {
         Column(
             verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -242,6 +256,7 @@ internal fun TransferHubCard(
                     stageNumber = stageIdx + 1,
                     legGroup = legGroup,
                     onPillClick = onPillClick,
+                    onPillLongClick = onPillLongClick,
                 )
             }
         }
@@ -280,6 +295,7 @@ private fun TransferLegGroupSection(
     stageNumber: Int,
     legGroup: TransferLegGroup,
     onPillClick: (String) -> Unit,
+    onPillLongClick: ((TransitRoute) -> Unit)? = null,
 ) {
     val colorScheme = MaterialTheme.colorScheme
 
@@ -307,6 +323,7 @@ private fun TransferLegGroupSection(
                     colorHex = route.colorHex,
                     compact = true,
                     onClick = { onPillClick(route.id) },
+                    onLongClick = onPillLongClick?.let { handler -> { handler(route) } },
                 )
             }
         }

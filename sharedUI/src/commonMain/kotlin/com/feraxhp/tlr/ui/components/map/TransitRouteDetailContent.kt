@@ -11,6 +11,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.clickable
@@ -26,6 +28,8 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.runtime.mutableStateOf
@@ -45,12 +49,16 @@ import com.feraxhp.tlr.transit.InspectedRouteDetail
 import com.feraxhp.tlr.transit.InspectedRouteStop
 
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun RouteDetailHeader(
     detail: InspectedRouteDetail,
     onBack: () -> Unit,
     onDismissSheet: () -> Unit,
+    onLongPressRoute: () -> Unit = {},
 ) {
+    val haptic = LocalHapticFeedback.current
+
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -71,27 +79,43 @@ internal fun RouteDetailHeader(
             )
         }
 
-        RouteColorPill(
-            shortName = detail.route.shortName,
-            colorHex = detail.route.colorHex,
-            compact = true,
-            onClick = null,
-        )
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier
+                .weight(1f)
+                .clip(RoundedCornerShape(12.dp))
+                .combinedClickable(
+                    onClick = {},
+                    onLongClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        onLongPressRoute()
+                    },
+                )
+                .padding(vertical = 2.dp),
+        ) {
+            RouteColorPill(
+                shortName = detail.route.shortName,
+                colorHex = detail.route.colorHex,
+                compact = true,
+                onClick = null,
+            )
 
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = detail.route.longName.ifBlank { detail.route.shortName },
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                text = detail.route.agency.label,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = detail.route.longName.ifBlank { detail.route.shortName },
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = detail.route.agency.label,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                )
+            }
         }
 
         Box(

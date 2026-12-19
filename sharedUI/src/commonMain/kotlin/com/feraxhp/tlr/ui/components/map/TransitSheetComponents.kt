@@ -9,9 +9,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -46,10 +47,12 @@ import com.feraxhp.tlr.transit.SelectedStop
 import com.feraxhp.tlr.transit.TransitRoute
 
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun SingleStopInfoCard(
     stop: SelectedStop,
     sitpColor: Color,
+    onLongClick: (() -> Unit)? = null,
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val zoneColor   = TransitZoneColors.colorForZone(stop.zoneLetter)
@@ -57,7 +60,19 @@ internal fun SingleStopInfoCard(
     Surface(
         shape = RoundedCornerShape(16.dp),
         color = colorScheme.surfaceContainer,
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .let { mod ->
+                if (onLongClick != null) {
+                    mod.combinedClickable(
+                        onClick = {},
+                        onLongClick = onLongClick,
+                    )
+                } else {
+                    mod
+                }
+            },
     ) {
         Column(
             verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -191,6 +206,7 @@ internal fun SingleStopInfoCard(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun SingleStopRouteRow(
     route: TransitRoute,
@@ -198,6 +214,7 @@ internal fun SingleStopRouteRow(
     wagonHint: String?,
     onRowClick: () -> Unit,
     onPillClick: () -> Unit,
+    onLongClick: (() -> Unit)? = null,
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val container   = if (isSelected) colorScheme.primaryContainer.copy(alpha = 0.55f) else colorScheme.surfaceContainer
@@ -210,7 +227,10 @@ internal fun SingleStopRouteRow(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(14.dp))
-            .clickable(onClick = onRowClick),
+            .combinedClickable(
+                onClick = onRowClick,
+                onLongClick = onLongClick,
+            ),
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -221,6 +241,7 @@ internal fun SingleStopRouteRow(
                 shortName = route.shortName,
                 colorHex = route.colorHex,
                 onClick = onPillClick,
+                onLongClick = onLongClick,
             )
 
             Column(
@@ -268,12 +289,14 @@ internal fun SingleStopRouteRow(
  * high-contrast ink. When [onClick] is provided, tapping the pill navigates to that
  * route's dedicated detail view inside the Bottom Sheet.
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun RouteColorPill(
     shortName: String,
     colorHex: String,
     compact: Boolean = false,
     onClick: (() -> Unit)? = null,
+    onLongClick: (() -> Unit)? = null,
 ) {
     val fallbackColor = MaterialTheme.colorScheme.primary
     val bgColor       = remember(colorHex, fallbackColor) {
@@ -284,7 +307,15 @@ internal fun RouteColorPill(
     val baseMod   = Modifier
         .defaultMinSize(minWidth = if (compact) 48.dp else 56.dp)
         .clip(pillShape)
-        .let { mod -> if (onClick != null) mod.clickable(onClick = onClick) else mod }
+        .let { mod ->
+            when {
+                (onClick != null) || (onLongClick != null) -> mod.combinedClickable(
+                    onClick = { onClick?.invoke() },
+                    onLongClick = onLongClick,
+                )
+                else -> mod
+            }
+        }
 
     Surface(
         shape = pillShape,

@@ -49,9 +49,10 @@ class LiveBusCoordinator(
     private val stopDirectoryFlow: StateFlow<TransitStopDirectory>,
     private val trackedRouteIdsFlow: StateFlow<Set<String>>,
     private val isActiveJourneyFlow: StateFlow<Boolean>,
-    private val boardingStopFlow: StateFlow<Pair<String, String>?> = MutableStateFlow(null),
-    private val userLocationFlow: StateFlow<UserLocation?>         = MutableStateFlow(null),
-    private val nowMillisProvider: () -> Long                      = { Clock.System.now().toEpochMilliseconds() },
+    private val boardingStopFlow: StateFlow<Pair<String, String>?>          = MutableStateFlow(null),
+    private val approachingTargetsFlow: StateFlow<List<ApproachingLegTarget>> = MutableStateFlow(emptyList()),
+    private val userLocationFlow: StateFlow<UserLocation?>                  = MutableStateFlow(null),
+    private val nowMillisProvider: () -> Long                               = { Clock.System.now().toEpochMilliseconds() },
 ) {
     private val logger             = Logger.withTag("LiveBusCoordinator")
     private val tracker            = LiveBusTracker()
@@ -79,8 +80,8 @@ class LiveBusCoordinator(
     private var lastPositionsEtag: String?                              = null
     private var lastTripUpdatesLength: Long?                            = null
     private var lastTripUpdatesEtag: String?                            = null
-    private var consecutiveHeadSkips: Int                               = 0
-    private var lastGeoJsonKey: Triple<List<LiveBusState>, String?, String?>? = null
+    private var consecutiveHeadSkips: Int  = 0
+    private var lastGeoJsonKey: GeoJsonKey? = null
 
     private var isLoading: Boolean    = false
     private var isRefreshing: Boolean = false
@@ -209,8 +210,12 @@ class LiveBusCoordinator(
 
     private fun observeContextSignals() {
         scope.launch {
-            combine(boardingStopFlow, userLocationFlow) { boarding, userLoc ->
-                boarding to userLoc
+            combine(
+                boardingStopFlow,
+                approachingTargetsFlow,
+                userLocationFlow,
+            ) { boarding, approachingTargets, userLoc ->
+                Triple(boarding, approachingTargets, userLoc)
             }
                 .distinctUntilChanged()
                 .collect {
@@ -474,6 +479,8 @@ class LiveBusCoordinator(
             followedVehicleId = _followedVehicleId.value,
             boardingStopKey = boarding?.first,
             boardingStopName = boarding?.second,
+            approachingTargets = approachingTargetsFlow.value,
+            routeIndex = routeIndexFlow.value,
         )
         val detected = boardedBusDetector.evaluate(
             buses = baseState.buses,
@@ -484,13 +491,19 @@ class LiveBusCoordinator(
         val state = baseState.copy(detectedBoardedBus = detected)
         _feedState.value = state
 
-        val geoKey = Triple(state.buses, state.selectedVehicleId, state.followedVehicleId)
+        val geoKey = GeoJsonKey(
+            buses = state.buses,
+            selectedVehicleId = state.selectedVehicleId,
+            followedVehicleId = state.followedVehicleId,
+            approachingSegments = state.approachingSegments,
+        )
         if (geoKey != lastGeoJsonKey) {
             lastGeoJsonKey = geoKey
             _geoJsonBundle.value = LiveBusGeoJson.buildBundle(
                 buses = state.buses,
                 selectedVehicleId = state.selectedVehicleId,
                 followedVehicleId = state.followedVehicleId,
+                approachingSegments = state.approachingSegments,
             )
         }
     }
@@ -534,5 +547,12 @@ class LiveBusCoordinator(
         val isPaused: Boolean,
         val routeIds: Set<String>,
         val refreshSeq: Long,
+    )
+
+    private data class GeoJsonKey(
+        val buses: List<LiveBusState>,
+        val selectedVehicleId: String?,
+        val followedVehicleId: String?,
+        val approachingSegments: List<ApproachingRouteSegment>,
     )
 }

@@ -3,7 +3,9 @@ package com.feraxhp.tlr.ui.components.map
 import kotlin.math.roundToInt
 
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.shape.CircleShape
@@ -54,12 +56,14 @@ import com.feraxhp.tlr.map.style.TransitZoneColors
 import com.feraxhp.tlr.transit.SelectedStop
 
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun OrderedStopsTimelineCard(
     stops: List<SelectedStop>,
     sitpColor: Color,
     onRemoveStop: (String) -> Unit,
     onReorderStop: (Int, Int) -> Unit,
+    onLongPressStop: (SelectedStop) -> Unit = {},
 ) {
     val colorScheme      = MaterialTheme.colorScheme
     val haptic           = LocalHapticFeedback.current
@@ -138,7 +142,19 @@ internal fun OrderedStopsTimelineCard(
                                 )
                             }
 
-                            Column(modifier = Modifier.weight(1f)) {
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .combinedClickable(
+                                        onClick = {},
+                                        onLongClick = {
+                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            onLongPressStop(stop)
+                                        },
+                                    )
+                                    .padding(vertical = 2.dp),
+                            ) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(6.dp),

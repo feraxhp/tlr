@@ -93,13 +93,15 @@ data class LiveBusFeedState(
     val lastFetchedEpochMillis: Long?                     = null,
     val ageSeconds: Long?                                 = null,
     val freshness: LiveFeedFreshness                      = LiveFeedFreshness.IDLE,
-    val buses: List<LiveBusState>                         = emptyList(),
-    val predictionEnabled: Boolean                        = false,
-    val selectedVehicleId: String?                        = null,
-    val followedVehicleId: String?                        = null,
-    val upcomingBoardingArrival: UpcomingBoardingArrival? = null,
-    val detectedBoardedBus: DetectedBoardedBus?           = null,
-    val isCustomServer: Boolean                           = false,
+    val buses: List<LiveBusState>                            = emptyList(),
+    val inactiveRouteShortNames: List<String>                = emptyList(),
+    val predictionEnabled: Boolean                           = false,
+    val selectedVehicleId: String?                           = null,
+    val followedVehicleId: String?                           = null,
+    val upcomingBoardingArrival: UpcomingBoardingArrival?    = null,
+    val approachingSegments: List<ApproachingRouteSegment>   = emptyList(),
+    val detectedBoardedBus: DetectedBoardedBus?              = null,
+    val isCustomServer: Boolean                              = false,
 ) {
     val selectedBus: LiveBusState?
         get() = selectedVehicleId?.let { id -> buses.firstOrNull { it.vehicleId == id } }
@@ -298,6 +300,8 @@ class LiveBusTracker {
         followedVehicleId: String? = null,
         boardingStopKey: String? = null,
         boardingStopName: String? = null,
+        approachingTargets: List<ApproachingLegTarget> = emptyList(),
+        routeIndex: TransitRouteIndex = TransitRouteIndex.Empty,
     ): LiveBusFeedState {
         if (activeRouteIds.isEmpty()) {
             return LiveBusFeedState(
@@ -352,6 +356,35 @@ class LiveBusTracker {
         } else {
             null
         }
+        val approachingSegments = if (approachingTargets.isNotEmpty()) {
+            findApproachingRouteSegments(
+                buses = projectedBuses,
+                targets = approachingTargets,
+                stopAlongPositions = { route, key ->
+                    stopAlongMetersFor(route, key, directory)
+                },
+                sliceRouteCoords = { route, startMeters, endMeters ->
+                    sliceRouteCoordsFor(route, startMeters, endMeters, directory)
+                },
+            )
+        } else {
+            emptyList()
+        }
+        val inactiveRouteShortNames = if ((officialTs != null) && !isLoading && (errorMessage == null)) {
+            val routesWithBuses = projectedBuses.mapTo(HashSet()) { it.route.id }
+            activeRouteIds
+                .asSequence()
+                .filter { it !in routesWithBuses }
+                .mapNotNull { id ->
+                    routeIndex.routeById[id]?.shortName?.takeIf { it.isNotBlank() }
+                        ?: id.takeIf { routeIndex.routes.isEmpty() }
+                }
+                .distinct()
+                .sorted()
+                .toList()
+        } else {
+            emptyList()
+        }
 
         return LiveBusFeedState(
             isTrackingActive = true,
@@ -365,10 +398,12 @@ class LiveBusTracker {
             ageSeconds = ageSeconds,
             freshness = freshness,
             buses = projectedBuses,
+            inactiveRouteShortNames = inactiveRouteShortNames,
             predictionEnabled = predictionEnabled,
             selectedVehicleId = validSelectedId,
             followedVehicleId = validFollowedId,
             upcomingBoardingArrival = upcomingBoarding,
+            approachingSegments = approachingSegments,
             isCustomServer = isCustomServer,
         )
     }
@@ -382,6 +417,16 @@ class LiveBusTracker {
         return polyline.stops.mapNotNull { stop ->
             if (stop.stopKey == stopKey) stop.alongMeters else null
         }
+    }
+
+    internal fun sliceRouteCoordsFor(
+        route: TransitRoute,
+        startMeters: Double,
+        endMeters: Double,
+        directory: TransitStopDirectory,
+    ): List<Pair<Double, Double>> {
+        val polyline = getOrBuildPolyline(route, directory)
+        return slicePolylineCoords(polyline, startMeters, endMeters)
     }
 
     private fun buildLiveBusState(

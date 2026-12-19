@@ -1,5 +1,7 @@
 package com.feraxhp.tlr.transit
 
+import com.feraxhp.tlr.transit.favorites.SavedJourneyLeg
+
 
 /**
  * Builds an [ActiveJourneyDetail] and its clipped [ActiveRouteSegment] list when the user
@@ -20,12 +22,23 @@ internal object ActiveJourneyBuilder {
         directJourneys: List<JourneyOption>,
         transferHubGroups: List<TransferHubGroup>,
         directory: TransitStopDirectory,
+        routeIndex: TransitRouteIndex = TransitRouteIndex.Empty,
+        savedJourneyLegs: List<SavedJourneyLeg> = emptyList(),
     ): Result? {
         directJourneys.firstOrNull { it.id == activeJourneyId }?.let { journey ->
             return buildFromDirectJourney(journey, directory)
         }
         transferHubGroups.firstOrNull { it.id == activeJourneyId }?.let { hub ->
             return buildFromTransferHub(hub, legRouteOverrides, directory)
+        }
+        if (savedJourneyLegs.isNotEmpty()) {
+            return buildFromSavedLegs(
+                activeJourneyId = activeJourneyId,
+                savedLegs = savedJourneyLegs,
+                legRouteOverrides = legRouteOverrides,
+                routeIndex = routeIndex,
+                directory = directory,
+            )
         }
         return null
     }
@@ -162,6 +175,101 @@ internal object ActiveJourneyBuilder {
 
         val transferKeys = hub.allHighlightTransferStops.mapTo(LinkedHashSet()) { it.stopKey }
         val highlighted  = segments.flatMapTo(LinkedHashSet()) { it.stopKeys }
+
+        return Result(
+            detail = detail,
+            segments = segments,
+            transferStopKeys = transferKeys,
+            highlightedStopKeys = highlighted,
+        )
+    }
+
+    private fun buildFromSavedLegs(
+        activeJourneyId: String,
+        savedLegs: List<SavedJourneyLeg>,
+        legRouteOverrides: Map<Int, String>,
+        routeIndex: TransitRouteIndex,
+        directory: TransitStopDirectory,
+    ): Result? {
+        val legs         = ArrayList<ActiveJourneyLegDetail>(savedLegs.size)
+        val segments     = ArrayList<ActiveRouteSegment>(savedLegs.size)
+        val transferKeys = LinkedHashSet<String>()
+        var totalStops   = 0
+        var totalDist    = 0.0
+
+        savedLegs.forEachIndexed { idx, savedLeg ->
+            val routeId    = legRouteOverrides[idx] ?: savedLeg.routeId
+            val route      = routeIndex.routeById[routeId] ?: return null
+            val indexRange = route.shortestIndexRange(savedLeg.fromStopKey, savedLeg.toStopKey)
+            val stopKeys   = if (indexRange != null) {
+                route.stops.subList(indexRange.first, indexRange.last + 1).map { it.stopKey }
+            } else {
+                listOf(savedLeg.fromStopKey, savedLeg.toStopKey)
+            }
+            val legStopCount = (stopKeys.size - 1).coerceAtLeast(1)
+            val legDist      = if (indexRange != null) {
+                TransitJourneySolver.estimateStopChainDistance(
+                    route = route,
+                    fromIdx = indexRange.first,
+                    toIdx = indexRange.last,
+                    directory = directory,
+                )
+            } else {
+                0.0
+            }
+            val fromName = directory.resolveName(savedLeg.fromStopKey).ifBlank { savedLeg.fromStopName }
+            val toName   = directory.resolveName(savedLeg.toStopKey).ifBlank { savedLeg.toStopName }
+
+            totalStops += legStopCount
+            totalDist  += legDist
+            if (idx < savedLegs.lastIndex) {
+                transferKeys.add(savedLeg.toStopKey)
+            }
+
+            legs.add(
+                buildLegDetail(
+                    legIndex = idx,
+                    totalLegs = savedLegs.size,
+                    route = route,
+                    alternativeRoutes = listOf(route),
+                    fromStopKey = savedLeg.fromStopKey,
+                    toStopKey = savedLeg.toStopKey,
+                    fromStopName = fromName,
+                    toStopName = toName,
+                    stopKeys = stopKeys,
+                    distanceMeters = legDist,
+                    boardingWagonHint = route.wagonByStopKey[savedLeg.fromStopKey],
+                    directory = directory,
+                ),
+            )
+            segments.add(
+                ActiveRouteSegment(
+                    route = route,
+                    fromStopKey = savedLeg.fromStopKey,
+                    toStopKey = savedLeg.toStopKey,
+                    stopKeys = stopKeys,
+                    isPrimary = true,
+                ),
+            )
+        }
+
+        if (legs.isEmpty()) return null
+
+        val title = if (legs.size == 1) {
+            "${legs.first().activeRoute.shortName} · Directo"
+        } else {
+            val transferNames = legs.dropLast(1).joinToString(" · ") { it.toStopName }
+            if (transferNames.isNotBlank()) "Viaje · Transbordo en $transferNames" else "Viaje con transbordo"
+        }
+
+        val detail = ActiveJourneyDetail(
+            id = activeJourneyId,
+            title = title,
+            legs = legs,
+            totalStops = totalStops,
+            totalDistanceMeters = totalDist,
+        )
+        val highlighted = segments.flatMapTo(LinkedHashSet()) { it.stopKeys }
 
         return Result(
             detail = detail,

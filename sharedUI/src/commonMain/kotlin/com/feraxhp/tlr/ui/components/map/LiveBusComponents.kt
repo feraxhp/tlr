@@ -33,6 +33,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.clickable
@@ -43,6 +45,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.CenterFocusStrong
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.DirectionsBus
+import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.GpsFixed
@@ -273,14 +276,108 @@ fun LiveFeedFreshnessPill(
 }
 
 /**
+ * Formats the concise label displayed in [InactiveLiveRoutesPill] when one or more tracked
+ * routes currently have zero active live buses.
+ */
+internal fun formatInactiveLiveRoutesLabel(
+    trackedRouteCount: Int,
+    inactiveRouteShortNames: List<String>,
+): String? {
+    if (inactiveRouteShortNames.isEmpty()) return null
+    if (trackedRouteCount <= 1) return "Sin buses activos"
+    val visible = inactiveRouteShortNames.take(2).joinToString(", ")
+    val extra   = inactiveRouteShortNames.size - 2
+    return if (extra > 0) {
+        "Sin buses activos: $visible +$extra"
+    } else {
+        "Sin buses activos: $visible"
+    }
+}
+
+/**
+ * Compact status pill placed directly beneath [LiveFeedFreshnessPill] whenever one or more
+ * tracked routes report zero active buses in the latest GTFS-Realtime snapshot.
+ */
+@Composable
+fun InactiveLiveRoutesPill(
+    feedState: LiveBusFeedState,
+    modifier: Modifier = Modifier,
+    isOnline: Boolean = true,
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    val label       = remember(feedState.trackedRouteIds.size, feedState.inactiveRouteShortNames) {
+        formatInactiveLiveRoutesLabel(
+            trackedRouteCount = feedState.trackedRouteIds.size,
+            inactiveRouteShortNames = feedState.inactiveRouteShortNames,
+        )
+    }
+    val visible = feedState.isTrackingActive &&
+        isOnline &&
+        (feedState.errorMessage == null) &&
+        !feedState.isLoading &&
+        (label != null)
+
+    AnimatedVisibility(
+        visible = visible,
+        enter = expandVertically(
+            animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+            expandFrom = Alignment.Top,
+        ) + fadeIn(animationSpec = tween(durationMillis = 180)),
+        exit = shrinkVertically(
+            animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
+            shrinkTowards = Alignment.Top,
+        ) + fadeOut(animationSpec = tween(durationMillis = 140)),
+        modifier = modifier,
+    ) {
+        Surface(
+            shape = CircleShape,
+            color = colorScheme.surfaceContainerHigh,
+            contentColor = colorScheme.onSurfaceVariant,
+            shadowElevation = 3.dp,
+            tonalElevation = 2.dp,
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier
+                    .animateContentSize(
+                        animationSpec = spring(
+                            dampingRatio = Spring.DampingRatioNoBouncy,
+                            stiffness = Spring.StiffnessMediumLow,
+                        ),
+                    )
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Info,
+                    contentDescription = null,
+                    tint = colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(14.dp),
+                )
+                Text(
+                    text = label.orEmpty(),
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Medium,
+                    color = colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}
+
+/**
  * Bottom Sheet navigation header shown when the user taps any live bus on the map or inside
  * Active Journey mode, matching [RouteDetailHeader] and [ActiveJourneyHeader].
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun LiveBusDetailHeader(
     bus: LiveBusState,
     onBack: () -> Unit,
     onDismissSheet: () -> Unit,
+    onLongPressBus: () -> Unit = {},
 ) {
     val haptic   = LocalHapticFeedback.current
     val identity = remember(bus.label, bus.licensePlate, bus.vehicleId) {
@@ -313,27 +410,43 @@ internal fun LiveBusDetailHeader(
             )
         }
 
-        RouteColorPill(
-            shortName = bus.route.shortName,
-            colorHex = bus.route.colorHex,
-            compact = true,
-        )
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier
+                .weight(1f)
+                .clip(RoundedCornerShape(12.dp))
+                .combinedClickable(
+                    onClick = {},
+                    onLongClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        onLongPressBus()
+                    },
+                )
+                .padding(vertical = 2.dp),
+        ) {
+            RouteColorPill(
+                shortName = bus.route.shortName,
+                colorHex = bus.route.colorHex,
+                compact = true,
+            )
 
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = bus.livery.displayName,
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                text = identity,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = bus.livery.displayName,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = identity,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
 
         Box(

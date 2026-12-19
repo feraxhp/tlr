@@ -20,6 +20,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.width
@@ -31,6 +33,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.rounded.DirectionsBus
 import androidx.compose.material.icons.rounded.MyLocation
+import androidx.compose.material.icons.rounded.SwapHoriz
+import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Train
@@ -44,17 +48,20 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.togetherWith
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.fadeIn
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.graphics.graphicsLayer
@@ -78,6 +85,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 
+import com.feraxhp.tlr.transit.favorites.FavoriteCandidate
+import com.feraxhp.tlr.transit.favorites.TransitFavorite
 import com.feraxhp.tlr.map.style.TransitOverlayConfig
 import com.feraxhp.tlr.map.style.TransitZoneColors
 import com.feraxhp.tlr.viewModel.MapSearchResults
@@ -90,6 +99,11 @@ private val TopPillHeight      = 48.dp
 private val TopPillGap         = 10.dp
 private val TopShadowElevation = 6.dp
 private val TopTonalElevation  = 3.dp
+
+private enum class EmptySearchTab {
+    NEARBY,
+    FAVORITES,
+}
 
 /**
  * Floating 3-pill top app bar matching the app's glass pill aesthetic:
@@ -104,6 +118,7 @@ fun MapTopAppBar(
     searchQuery: String,
     searchResults: MapSearchResults,
     nearbyStops: List<NearbyStopItem>,
+    favorites: List<TransitFavorite>,
     isTmOnlyMode: Boolean,
     onBackClick: () -> Unit,
     onOpenSearch: () -> Unit,
@@ -111,6 +126,9 @@ fun MapTopAppBar(
     onSearchQueryChange: (String) -> Unit,
     onSelectStop: (String) -> Unit,
     onSelectRoute: (String) -> Unit,
+    onSelectFavorite: (TransitFavorite) -> Unit,
+    onLongPressCandidate: (FavoriteCandidate) -> Unit,
+    onLongPressFavorite: (TransitFavorite) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val colorScheme    = MaterialTheme.colorScheme
@@ -118,7 +136,17 @@ fun MapTopAppBar(
     val containerColor = colorScheme.surfaceContainerHigh.copy(alpha = 0.92f)
     val borderStroke   = BorderStroke(0.75.dp, colorScheme.outlineVariant.copy(alpha = 0.42f))
     val backEventState = rememberNavigationEventState(NavigationEventInfo.None)
-    val showDropdown   = isSearchActive && (searchQuery.isNotBlank() || nearbyStops.isNotEmpty())
+    var activeTab      by remember { mutableStateOf(EmptySearchTab.NEARBY) }
+
+    LaunchedEffect(isSearchActive) {
+        if (isSearchActive) {
+            activeTab = if (nearbyStops.isEmpty() && favorites.isNotEmpty()) {
+                EmptySearchTab.FAVORITES
+            } else {
+                EmptySearchTab.NEARBY
+            }
+        }
+    }
 
     NavigationBackHandler(
         state = backEventState,
@@ -156,13 +184,19 @@ fun MapTopAppBar(
         )
 
         AnimatedVisibility(
-            visible = showDropdown,
+            visible = isSearchActive,
             enter = fadeIn(animationSpec = tween(160)) + expandVertically(animationSpec = tween(180)),
             exit = fadeOut(animationSpec = tween(120)) + shrinkVertically(animationSpec = tween(150)),
         ) {
             if (searchQuery.isBlank()) {
-                NearbyStopsDropdown(
+                EmptySearchDropdown(
+                    activeTab = activeTab,
+                    onTabSelected = { tab ->
+                        haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
+                        activeTab = tab
+                    },
                     nearbyStops = nearbyStops,
+                    favorites = favorites,
                     isTmOnlyMode = isTmOnlyMode,
                     containerColor = colorScheme.surfaceContainerHigh.copy(alpha = 0.96f),
                     borderStroke = borderStroke,
@@ -170,6 +204,19 @@ fun MapTopAppBar(
                         haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
                         onSelectStop(stopKey)
                         onCloseSearch()
+                    },
+                    onLongPressStop = { stop ->
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        onLongPressCandidate(FavoriteCandidate.fromStop(stop))
+                    },
+                    onSelectFavorite = { favorite ->
+                        haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
+                        onSelectFavorite(favorite)
+                        onCloseSearch()
+                    },
+                    onLongPressFavorite = { favorite ->
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        onLongPressFavorite(favorite)
                     },
                 )
             } else {
@@ -182,10 +229,18 @@ fun MapTopAppBar(
                         onSelectStop(stopKey)
                         onCloseSearch()
                     },
+                    onLongPressStop = { stop ->
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        onLongPressCandidate(FavoriteCandidate.fromStop(stop))
+                    },
                     onSelectRoute = { routeId ->
                         haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
                         onSelectRoute(routeId)
                         onCloseSearch()
+                    },
+                    onLongPressRoute = { route ->
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        onLongPressCandidate(FavoriteCandidate.fromRoute(route))
                     },
                 )
             }
@@ -439,12 +494,18 @@ private fun MorphingTopBarRow(
 }
 
 @Composable
-private fun NearbyStopsDropdown(
+private fun EmptySearchDropdown(
+    activeTab: EmptySearchTab,
+    onTabSelected: (EmptySearchTab) -> Unit,
     nearbyStops: List<NearbyStopItem>,
+    favorites: List<TransitFavorite>,
     isTmOnlyMode: Boolean,
     containerColor: Color,
     borderStroke: BorderStroke,
     onSelectStop: (String) -> Unit,
+    onLongPressStop: (SelectedStop) -> Unit,
+    onSelectFavorite: (TransitFavorite) -> Unit,
+    onLongPressFavorite: (TransitFavorite) -> Unit,
 ) {
     val colorScheme = MaterialTheme.colorScheme
 
@@ -456,43 +517,305 @@ private fun NearbyStopsDropdown(
         border = borderStroke,
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(max = 320.dp),
+            .heightIn(max = 360.dp),
     ) {
-        LazyColumn(
-            contentPadding = PaddingValues(vertical = 8.dp),
-            modifier = Modifier.fillMaxWidth(),
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+            ) {
+                EmptySearchTabPill(
+                    selected = activeTab == EmptySearchTab.NEARBY,
+                    icon = Icons.Rounded.MyLocation,
+                    label = if (isTmOnlyMode) "Cerca · TM" else "Cerca de mí",
+                    onClick = { onTabSelected(EmptySearchTab.NEARBY) },
+                    modifier = Modifier.weight(1f),
+                )
+                EmptySearchTabPill(
+                    selected = activeTab == EmptySearchTab.FAVORITES,
+                    icon = Icons.Rounded.Bookmark,
+                    label = if (favorites.isNotEmpty()) "Favoritos (${favorites.size})" else "Favoritos",
+                    onClick = { onTabSelected(EmptySearchTab.FAVORITES) },
+                    modifier = Modifier.weight(1f),
+                )
+            }
+
+            HorizontalDivider(color = colorScheme.outlineVariant.copy(alpha = 0.35f))
+
+            AnimatedContent(
+                targetState = activeTab,
+                transitionSpec = {
+                    fadeIn(animationSpec = tween(150)) togetherWith fadeOut(animationSpec = tween(100))
+                },
+                label = "empty_search_tab_content",
+            ) { tab ->
+                when (tab) {
+                    EmptySearchTab.NEARBY -> {
+                        if (nearbyStops.isEmpty()) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 20.dp, vertical = 22.dp),
+                            ) {
+                                Text(
+                                    text = "Activa tu ubicación para ver estaciones y paraderos cercanos.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = colorScheme.onSurfaceVariant,
+                                    textAlign = TextAlign.Center,
+                                )
+                            }
+                        } else {
+                            LazyColumn(
+                                contentPadding = PaddingValues(vertical = 6.dp),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                items(
+                                    items = nearbyStops,
+                                    key = { "nearby_stop_${it.stop.stopKey}" },
+                                ) { item ->
+                                    SearchStopResultRow(
+                                        stop = item.stop,
+                                        distanceLabel = formatExactMeters(item.distanceMeters),
+                                        onClick = { onSelectStop(item.stop.stopKey) },
+                                        onLongClick = { onLongPressStop(item.stop) },
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    EmptySearchTab.FAVORITES -> {
+                        if (favorites.isEmpty()) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 20.dp, vertical = 22.dp),
+                            ) {
+                                Text(
+                                    text = "Aún no tienes favoritos",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.Medium,
+                                    color = colorScheme.onSurface,
+                                    textAlign = TextAlign.Center,
+                                )
+                                Text(
+                                    text = "Mantén presionada una estación, ruta o viaje para guardarlo aquí.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = colorScheme.onSurfaceVariant,
+                                    textAlign = TextAlign.Center,
+                                )
+                            }
+                        } else {
+                            LazyColumn(
+                                contentPadding = PaddingValues(vertical = 6.dp),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                items(
+                                    items = favorites,
+                                    key = { "favorite_${it.id}" },
+                                ) { favorite ->
+                                    FavoriteResultRow(
+                                        favorite = favorite,
+                                        onClick = { onSelectFavorite(favorite) },
+                                        onLongClick = { onLongPressFavorite(favorite) },
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun EmptySearchTabPill(
+    selected: Boolean,
+    icon: ImageVector,
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colorScheme    = MaterialTheme.colorScheme
+    val containerColor by animateColorAsState(
+        targetValue = if (selected) colorScheme.primaryContainer else colorScheme.surfaceContainerHighest.copy(alpha = 0.72f),
+        animationSpec = tween(durationMillis = 160),
+        label = "search_tab_container",
+    )
+    val contentColor by animateColorAsState(
+        targetValue = if (selected) colorScheme.onPrimaryContainer else colorScheme.onSurfaceVariant,
+        animationSpec = tween(durationMillis = 160),
+        label = "search_tab_content",
+    )
+
+    Surface(
+        shape = CircleShape,
+        color = containerColor,
+        contentColor = contentColor,
+        modifier = modifier,
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(onClick = onClick)
+                .padding(horizontal = 12.dp, vertical = 8.dp),
         ) {
-            item(key = "nearby_header") {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                modifier = Modifier.size(15.dp),
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun FavoriteResultRow(
+    favorite: TransitFavorite,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+) {
+    val colorScheme = MaterialTheme.colorScheme
+
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = onLongClick,
+            )
+            .padding(horizontal = 16.dp, vertical = 9.dp),
+    ) {
+        when (favorite) {
+            is TransitFavorite.Station -> {
+                val badgeColor = TransitZoneColors.colorForZone(favorite.zoneLetter)
+                    ?: if (favorite.isTm) {
+                        TransitOverlayConfig.TransMilenio.colorSeed
+                    } else {
+                        TransitOverlayConfig.Sitp.colorSeed
+                    }
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .size(30.dp)
+                        .clip(CircleShape)
+                        .background(badgeColor),
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.MyLocation,
-                        contentDescription = null,
-                        tint = colorScheme.primary,
-                        modifier = Modifier.size(15.dp),
-                    )
-                    Text(
-                        text = if (isTmOnlyMode) "Cerca de mí · TransMilenio" else "Cerca de mí",
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = colorScheme.primary,
-                    )
+                    if (favorite.isTm && favorite.zoneLetter.isNotBlank()) {
+                        Text(
+                            text = favorite.zoneLetter,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = TransitZoneColors.contrastingInk(badgeColor),
+                        )
+                    } else {
+                        Icon(
+                            imageVector = if (favorite.isTm) Icons.Rounded.Train else Icons.Rounded.DirectionsBus,
+                            contentDescription = null,
+                            tint = TransitZoneColors.contrastingInk(badgeColor),
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
                 }
             }
 
-            items(
-                items = nearbyStops,
-                key = { "nearby_stop_${it.stop.stopKey}" },
-            ) { item ->
-                SearchStopResultRow(
-                    stop = item.stop,
-                    distanceLabel = formatExactMeters(item.distanceMeters),
-                    onClick = { onSelectStop(item.stop.stopKey) },
+            is TransitFavorite.Route -> {
+                val pillColor = TransitZoneColors.parseHexColor(
+                    hex = favorite.colorHex,
+                    fallback = colorScheme.primary,
                 )
+                Surface(
+                    shape = CircleShape,
+                    color = pillColor,
+                    contentColor = TransitZoneColors.contrastingInk(pillColor),
+                    modifier = Modifier.defaultMinSize(minWidth = 46.dp, minHeight = 26.dp),
+                ) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                    ) {
+                        Text(
+                            text = favorite.shortName,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            textAlign = TextAlign.Center,
+                            maxLines = 1,
+                        )
+                    }
+                }
             }
+
+            is TransitFavorite.Journey -> {
+                val firstLegColor = favorite.legs.firstOrNull()?.routeColorHex?.let {
+                    TransitZoneColors.parseHexColor(it, colorScheme.primary)
+                } ?: colorScheme.primary
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .size(30.dp)
+                        .clip(CircleShape)
+                        .background(
+                            if (favorite.isTransfer) colorScheme.tertiaryContainer else firstLegColor,
+                        ),
+                ) {
+                    Icon(
+                        imageVector = if (favorite.isTransfer) Icons.Rounded.SwapHoriz else Icons.Rounded.DirectionsBus,
+                        contentDescription = null,
+                        tint = if (favorite.isTransfer) {
+                            colorScheme.onTertiaryContainer
+                        } else {
+                            TransitZoneColors.contrastingInk(firstLegColor)
+                        },
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+            }
+        }
+
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = favorite.name,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Medium,
+                color = colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            val subtitle = when (favorite) {
+                is TransitFavorite.Station -> favorite.subtitle
+                is TransitFavorite.Route   -> favorite.agencyLabel
+                is TransitFavorite.Journey -> if (favorite.isTransfer) {
+                    "Transbordo · ${favorite.routeSummary}"
+                } else {
+                    "Directo · ${favorite.routeSummary}"
+                }
+            }
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
     }
 }
@@ -503,7 +826,9 @@ private fun SearchResultsDropdown(
     containerColor: Color,
     borderStroke: BorderStroke,
     onSelectStop: (String) -> Unit,
+    onLongPressStop: (SelectedStop) -> Unit,
     onSelectRoute: (String) -> Unit,
+    onLongPressRoute: (TransitRoute) -> Unit,
 ) {
     val colorScheme = MaterialTheme.colorScheme
 
@@ -558,6 +883,7 @@ private fun SearchResultsDropdown(
                         SearchStopResultRow(
                             stop = stop,
                             onClick = { onSelectStop(stop.stopKey) },
+                            onLongClick = { onLongPressStop(stop) },
                         )
                     }
                 }
@@ -582,6 +908,7 @@ private fun SearchResultsDropdown(
                         SearchRouteResultRow(
                             route = route,
                             onClick = { onSelectRoute(route.id) },
+                            onLongClick = { onLongPressRoute(route) },
                         )
                     }
                 }
@@ -601,10 +928,12 @@ private fun SearchSectionLabel(title: String) {
     )
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun SearchStopResultRow(
     stop: SelectedStop,
     onClick: () -> Unit,
+    onLongClick: () -> Unit,
     distanceLabel: String? = null,
 ) {
     val colorScheme = MaterialTheme.colorScheme
@@ -621,7 +950,10 @@ private fun SearchStopResultRow(
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick)
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = onLongClick,
+            )
             .padding(horizontal = 16.dp, vertical = 9.dp),
     ) {
         Box(
@@ -688,10 +1020,12 @@ private fun SearchStopResultRow(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun SearchRouteResultRow(
     route: TransitRoute,
     onClick: () -> Unit,
+    onLongClick: () -> Unit,
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val pillColor   = TransitZoneColors.parseHexColor(
@@ -705,7 +1039,10 @@ private fun SearchRouteResultRow(
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick)
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = onLongClick,
+            )
             .padding(horizontal = 16.dp, vertical = 9.dp),
     ) {
         Surface(

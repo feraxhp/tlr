@@ -37,16 +37,18 @@ private const val ROOF_LIGHTEN_FACTOR      = 0.24
  */
 @Immutable
 data class LiveBusGeoJsonBundle(
-    val bodiesJson: String        = EMPTY_GEOJSON,
-    val detailsJson: String       = EMPTY_GEOJSON,
-    val markersJson: String       = EMPTY_GEOJSON,
-    val certainPointsJson: String = EMPTY_GEOJSON,
-    val trailsJson: String        = EMPTY_GEOJSON,
+    val bodiesJson: String              = EMPTY_GEOJSON,
+    val detailsJson: String             = EMPTY_GEOJSON,
+    val markersJson: String             = EMPTY_GEOJSON,
+    val certainPointsJson: String       = EMPTY_GEOJSON,
+    val trailsJson: String              = EMPTY_GEOJSON,
+    val approachingSegmentsJson: String = EMPTY_GEOJSON,
 )
 
 /**
  * Builds GeoJSON FeatureCollections for cute, high-detail 3D live bus models oriented along
- * their road heading (`bearing`), plus 2D far-zoom badges and prediction reference trails.
+ * their road heading (`bearing`), plus 2D far-zoom badges, prediction reference trails,
+ * and approaching-bus dashed route segments.
  */
 object LiveBusGeoJson {
 
@@ -54,8 +56,9 @@ object LiveBusGeoJson {
         buses: List<LiveBusState>,
         selectedVehicleId: String?,
         followedVehicleId: String? = null,
+        approachingSegments: List<ApproachingRouteSegment> = emptyList(),
     ): LiveBusGeoJsonBundle {
-        if (buses.isEmpty()) return LiveBusGeoJsonBundle()
+        if (buses.isEmpty() && approachingSegments.isEmpty()) return LiveBusGeoJsonBundle()
 
         return LiveBusGeoJsonBundle(
             bodiesJson = buildBusBodiesGeoJson(buses, selectedVehicleId, followedVehicleId),
@@ -63,6 +66,7 @@ object LiveBusGeoJson {
             markersJson = buildBusMarkersGeoJson(buses, selectedVehicleId, followedVehicleId),
             certainPointsJson = buildCertainPointsGeoJson(buses),
             trailsJson = buildPredictionTrailsGeoJson(buses),
+            approachingSegmentsJson = buildApproachingSegmentsGeoJson(approachingSegments),
         )
     }
 
@@ -251,6 +255,37 @@ object LiveBusGeoJson {
             appendJsonString(bus.vehicleId)
             append(""","bodyColorHex":""")
             appendJsonString(bus.livery.bodyColorHex)
+            append("}}")
+        }
+    }
+
+    private fun buildApproachingSegmentsGeoJson(
+        segments: List<ApproachingRouteSegment>,
+    ): String = buildFeatureCollection {
+        var first = true
+        segments.forEach { segment ->
+            if (segment.coords.size < 2) return@forEach
+            if (!first) append(',')
+            first = false
+            append("""{"type":"Feature","geometry":{"type":"LineString","coordinates":[""")
+            segment.coords.forEachIndexed { idx, (lon, lat) ->
+                if (idx > 0) append(',')
+                append('[')
+                append(lon)
+                append(',')
+                append(lat)
+                append(']')
+            }
+            append("""]},"properties":{"legIndex":""")
+            append(segment.legIndex)
+            append(""","routeId":""")
+            appendJsonString(segment.routeId)
+            append(""","vehicleId":""")
+            appendJsonString(segment.vehicleId)
+            append(""","stopKey":""")
+            appendJsonString(segment.stopKey)
+            append(""","colorHex":""")
+            appendJsonString(segment.colorHex)
             append("}}")
         }
     }

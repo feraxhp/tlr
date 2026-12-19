@@ -22,6 +22,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.clickable
@@ -34,6 +36,7 @@ import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.SwapVert
+import androidx.compose.material.icons.rounded.Update
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
@@ -75,6 +78,8 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
+import com.feraxhp.tlr.transit.favorites.FavoriteCandidate
+import com.feraxhp.tlr.transit.favorites.TransitFavorite
 import com.feraxhp.tlr.transit.realtime.LiveBusFeedState
 import com.feraxhp.tlr.transit.realtime.LiveBusState
 import com.feraxhp.tlr.transit.TransitSelectionState
@@ -101,6 +106,8 @@ private val SHEET_CORNER_RADIUS             = 24.dp
 fun TransitSelectionOverlay(
     selectionState: TransitSelectionState,
     liveBusState: LiveBusFeedState,
+    activeFavoriteJourney: TransitFavorite.Journey?,
+    recalculatingFavorite: TransitFavorite.Journey?,
     transferAccentColor: Color,
     originZoneColor: Color,
     sitpColor: Color,
@@ -109,6 +116,9 @@ fun TransitSelectionOverlay(
     onSelectJourney: (String) -> Unit,
     onCloseActiveJourney: () -> Unit,
     onSelectActiveJourneyLegRoute: (Int, String) -> Unit,
+    onRecalculateActiveFavorite: () -> Unit,
+    onDismissRecalculatingFavorite: () -> Unit,
+    onLongPressCandidate: (FavoriteCandidate) -> Unit,
     onFocusActiveJourneyStop: (ActiveJourneyStop) -> Unit,
     onFocusLiveBus: (LiveBusState) -> Unit,
     onCenterLiveBus: (LiveBusState) -> Unit,
@@ -201,6 +211,8 @@ fun TransitSelectionOverlay(
             TransitSelectionSheet(
                 selectionState = selectionState,
                 liveBusState = liveBusState,
+                activeFavoriteJourney = activeFavoriteJourney,
+                recalculatingFavorite = recalculatingFavorite,
                 compactHeight = compactHeight,
                 halfHeight = halfHeight,
                 expandedHeight = expandedHeight,
@@ -212,6 +224,9 @@ fun TransitSelectionOverlay(
                 onSelectJourney = onSelectJourney,
                 onCloseActiveJourney = onCloseActiveJourney,
                 onSelectActiveJourneyLegRoute = onSelectActiveJourneyLegRoute,
+                onRecalculateActiveFavorite = onRecalculateActiveFavorite,
+                onDismissRecalculatingFavorite = onDismissRecalculatingFavorite,
+                onLongPressCandidate = onLongPressCandidate,
                 onFocusActiveJourneyStop = onFocusActiveJourneyStop,
                 onFocusLiveBus = onFocusLiveBus,
                 onCenterLiveBus = onCenterLiveBus,
@@ -309,10 +324,13 @@ private fun ReopenSelectionSheetButton(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun TransitSelectionSheet(
     selectionState: TransitSelectionState,
     liveBusState: LiveBusFeedState,
+    activeFavoriteJourney: TransitFavorite.Journey?,
+    recalculatingFavorite: TransitFavorite.Journey?,
     compactHeight: Dp,
     halfHeight: Dp,
     expandedHeight: Dp,
@@ -324,6 +342,9 @@ private fun TransitSelectionSheet(
     onSelectJourney: (String) -> Unit,
     onCloseActiveJourney: () -> Unit,
     onSelectActiveJourneyLegRoute: (Int, String) -> Unit,
+    onRecalculateActiveFavorite: () -> Unit,
+    onDismissRecalculatingFavorite: () -> Unit,
+    onLongPressCandidate: (FavoriteCandidate) -> Unit,
     onFocusActiveJourneyStop: (ActiveJourneyStop) -> Unit,
     onFocusLiveBus: (LiveBusState) -> Unit,
     onCenterLiveBus: (LiveBusState) -> Unit,
@@ -522,6 +543,9 @@ private fun TransitSelectionSheet(
                     bus = selectedBus,
                     onBack = onCloseLiveBusDetail,
                     onDismissSheet = onDismissSheet,
+                    onLongPressBus = {
+                        onLongPressCandidate(FavoriteCandidate.fromLiveBus(selectedBus))
+                    },
                 )
             } else if (inspectedRoute != null) {
                 RouteDetailHeader(
@@ -534,8 +558,16 @@ private fun TransitSelectionSheet(
                         haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
                         onDismissSheet()
                     },
+                    onLongPressRoute = {
+                        onLongPressCandidate(FavoriteCandidate.fromRoute(inspectedRoute.route))
+                    },
                 )
             } else if (activeJourney != null) {
+                val activeJourneyCandidate = FavoriteCandidate.fromActiveJourney(
+                    detail = activeJourney,
+                    selectedStopKeys = selectionState.selectedStops.map { it.stopKey },
+                    sitpDestinationRadiusMeters = selectionState.sitpDestinationRadiusMeters,
+                )
                 ActiveJourneyHeader(
                     detail = activeJourney,
                     liveBusState = liveBusState,
@@ -546,6 +578,10 @@ private fun TransitSelectionSheet(
                     onDismissSheet = {
                         haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
                         onDismissSheet()
+                    },
+                    activeFavoriteName = activeFavoriteJourney?.name,
+                    onLongPressJourney = {
+                        onLongPressCandidate(activeJourneyCandidate)
                     },
                 )
             } else {
@@ -583,7 +619,22 @@ private fun TransitSelectionSheet(
                             )
                         },
                         label = "sheet_overview_header_title",
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(8.dp))
+                            .let { mod ->
+                                if (singleStop != null) {
+                                    mod.combinedClickable(
+                                        onClick = {},
+                                        onLongClick = {
+                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            onLongPressCandidate(FavoriteCandidate.fromStop(singleStop))
+                                        },
+                                    )
+                                } else {
+                                    mod
+                                }
+                            },
                     ) { animatedTitle ->
                         Text(
                             text = animatedTitle,
@@ -705,6 +756,11 @@ private fun TransitSelectionSheet(
                         )
                     }
                     mode.startsWith("active:") && (activeJourney != null) -> {
+                        val activeJourneyCandidate = FavoriteCandidate.fromActiveJourney(
+                            detail = activeJourney,
+                            selectedStopKeys = selectionState.selectedStops.map { it.stopKey },
+                            sitpDestinationRadiusMeters = selectionState.sitpDestinationRadiusMeters,
+                        )
                         ActiveJourneyBody(
                             detail = activeJourney,
                             liveBusState = liveBusState,
@@ -725,12 +781,24 @@ private fun TransitSelectionSheet(
                                 haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
                                 focusLiveBusAndRevealMap(bus)
                             },
+                            isOpenedFromFavorite = activeFavoriteJourney != null,
+                            onRecalculateFavorite = onRecalculateActiveFavorite,
+                            onLongPressJourney = {
+                                onLongPressCandidate(activeJourneyCandidate)
+                            },
+                            onLongPressBus = { bus ->
+                                onLongPressCandidate(FavoriteCandidate.fromLiveBus(bus))
+                            },
+                            onLongPressRoute = { route ->
+                                onLongPressCandidate(FavoriteCandidate.fromRoute(route))
+                            },
                         )
                     }
                     else -> {
                         SelectionOverviewBody(
                             selectionState = selectionState,
                             liveBusState = liveBusState,
+                            recalculatingFavorite = recalculatingFavorite,
                             transferAccentColor = transferAccentColor,
                             originZoneColor = originZoneColor,
                             sitpColor = sitpColor,
@@ -748,6 +816,8 @@ private fun TransitSelectionSheet(
                             onClearPoint = onClearPoint,
                             onOriginPointRadiusChange = onOriginPointRadiusChange,
                             onDestinationPointRadiusChange = onDestinationPointRadiusChange,
+                            onDismissRecalculatingFavorite = onDismissRecalculatingFavorite,
+                            onLongPressCandidate = onLongPressCandidate,
                         )
                     }
                 }
@@ -760,6 +830,7 @@ private fun TransitSelectionSheet(
 private fun SelectionOverviewBody(
     selectionState: TransitSelectionState,
     liveBusState: LiveBusFeedState,
+    recalculatingFavorite: TransitFavorite.Journey?,
     transferAccentColor: Color,
     originZoneColor: Color,
     sitpColor: Color,
@@ -777,6 +848,8 @@ private fun SelectionOverviewBody(
     onClearPoint: (PointSearchRole) -> Unit,
     onOriginPointRadiusChange: (Int) -> Unit,
     onDestinationPointRadiusChange: (Int) -> Unit,
+    onDismissRecalculatingFavorite: () -> Unit,
+    onLongPressCandidate: (FavoriteCandidate) -> Unit,
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val haptic      = LocalHapticFeedback.current
@@ -833,6 +906,10 @@ private fun SelectionOverviewBody(
                             haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
                             onOpenRouteDetail(routeId)
                         },
+                        onLongPressCandidate = { candidate ->
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            onLongPressCandidate(candidate)
+                        },
                     )
                 }
             }
@@ -841,6 +918,10 @@ private fun SelectionOverviewBody(
                 SingleStopInfoCard(
                     stop = singleStop,
                     sitpColor = sitpColor,
+                    onLongClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        onLongPressCandidate(FavoriteCandidate.fromStop(singleStop))
+                    },
                 )
             }
 
@@ -849,7 +930,7 @@ private fun SelectionOverviewBody(
             if (!hasVisibleRoutes) {
                 item(key = "single_stop_hint") {
                     Text(
-                        text = "Toca una fila para dibujarla, la píldora para ver su recorrido, o toca otra estación como destino.",
+                        text = "Toca una fila para dibujarla, la píldora para ver su recorrido, o mantén presionado para favoritos.",
                         style = MaterialTheme.typography.bodySmall,
                         color = colorScheme.onSurfaceVariant,
                         modifier = Modifier.animateItem(),
@@ -990,18 +1071,37 @@ private fun SelectionOverviewBody(
                                     haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
                                     onOpenRouteDetail(route.id)
                                 },
+                                onLongClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    onLongPressCandidate(FavoriteCandidate.fromRoute(route))
+                                },
                             )
                         }
                     }
                 }
             }
         } else if (selectionState.selectedStops.size >= 2) {
+            if (recalculatingFavorite != null) {
+                item(key = "recalculating_favorite_banner") {
+                    RecalculatingFavoriteBanner(
+                        favorite = recalculatingFavorite,
+                        onDismiss = {
+                            haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
+                            onDismissRecalculatingFavorite()
+                        },
+                    )
+                }
+            }
+
             item(key = "ordered_stops_card") {
                 OrderedStopsTimelineCard(
                     stops = selectionState.selectedStops,
                     sitpColor = sitpColor,
                     onRemoveStop = onRemoveStop,
                     onReorderStop = onReorderStop,
+                    onLongPressStop = { stop ->
+                        onLongPressCandidate(FavoriteCandidate.fromStop(stop))
+                    },
                 )
             }
 
@@ -1032,6 +1132,10 @@ private fun SelectionOverviewBody(
                         haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
                         onOpenRouteDetail(routeId)
                     },
+                    onLongPressCandidate = { candidate ->
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        onLongPressCandidate(candidate)
+                    },
                 )
             }
         } else {
@@ -1057,8 +1161,66 @@ private fun SelectionOverviewBody(
                             haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
                             onOpenRouteDetail(route.id)
                         },
+                        onLongClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            onLongPressCandidate(FavoriteCandidate.fromRoute(route))
+                        },
                     )
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RecalculatingFavoriteBanner(
+    favorite: TransitFavorite.Journey,
+    onDismiss: () -> Unit,
+) {
+    val colorScheme = MaterialTheme.colorScheme
+
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = colorScheme.tertiaryContainer.copy(alpha = 0.72f),
+        contentColor = colorScheme.onTertiaryContainer,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier.padding(start = 12.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Update,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp),
+            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Recalculando «${favorite.name}»",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = "Mantén presionada una opción para añadirla o reemplazar el favorito.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colorScheme.onTertiaryContainer.copy(alpha = 0.85f),
+                )
+            }
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(30.dp)
+                    .clip(CircleShape)
+                    .clickable(onClick = onDismiss),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Close,
+                    contentDescription = "Cerrar modo recalcular",
+                    modifier = Modifier.size(16.dp),
+                )
             }
         }
     }
@@ -1070,7 +1232,11 @@ private fun LazyListScope.journeyResultsSection(
     emptyTransferHint: String,
     onSelectJourney: (String) -> Unit,
     onOpenRouteDetail: (String) -> Unit,
+    onLongPressCandidate: (FavoriteCandidate) -> Unit,
 ) {
+    val selectedStopKeys = selectionState.selectedStops.map { it.stopKey }
+    val destRadius       = selectionState.sitpDestinationRadiusMeters
+
     item(key = "direct_journeys_header") {
         SectionHeader(
             title = "Rutas directas (${selectionState.directJourneys.size})",
@@ -1093,6 +1259,18 @@ private fun LazyListScope.journeyResultsSection(
                     isExplicitPick = journey.id in selectionState.selectedJourneyIds,
                     onCardClick = { onSelectJourney(journey.id) },
                     onPillClick = { onOpenRouteDetail(journey.legs.first().route.id) },
+                    onCardLongClick = {
+                        onLongPressCandidate(
+                            FavoriteCandidate.fromDirectJourney(
+                                journey = journey,
+                                selectedStopKeys = selectedStopKeys,
+                                sitpDestinationRadiusMeters = destRadius,
+                            ),
+                        )
+                    },
+                    onPillLongClick = {
+                        onLongPressCandidate(FavoriteCandidate.fromRoute(journey.legs.first().route))
+                    },
                 )
             }
         }
@@ -1122,6 +1300,18 @@ private fun LazyListScope.journeyResultsSection(
                     transferAccentColor = transferAccentColor,
                     onCardClick = { onSelectJourney(hubGroup.id) },
                     onPillClick = onOpenRouteDetail,
+                    onCardLongClick = {
+                        onLongPressCandidate(
+                            FavoriteCandidate.fromTransferHub(
+                                group = hubGroup,
+                                selectedStopKeys = selectedStopKeys,
+                                sitpDestinationRadiusMeters = destRadius,
+                            ),
+                        )
+                    },
+                    onPillLongClick = { route ->
+                        onLongPressCandidate(FavoriteCandidate.fromRoute(route))
+                    },
                 )
             }
         }

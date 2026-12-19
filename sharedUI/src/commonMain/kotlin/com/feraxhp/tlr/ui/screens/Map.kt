@@ -41,6 +41,7 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.AnimatedVisibility
@@ -81,6 +82,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.DpRect
@@ -107,12 +109,17 @@ import org.maplibre.spatialk.geojson.BoundingBox
 import org.maplibre.spatialk.geojson.Position
 
 import com.feraxhp.tlr.map.location.rememberUserLocationController
+import com.feraxhp.tlr.ui.components.map.FavoriteContextMenuOverlay
+import com.feraxhp.tlr.ui.components.map.FavoriteContextMenuRequest
 import com.feraxhp.tlr.ui.components.map.BoardedBusSuggestionPill
 import com.feraxhp.tlr.ui.components.map.TransitSelectionOverlay
+import com.feraxhp.tlr.ui.components.map.InactiveLiveRoutesPill
 import com.feraxhp.tlr.ui.components.map.TransitSyncStatusPill
 import com.feraxhp.tlr.ui.components.map.LiveFeedFreshnessPill
 import com.feraxhp.tlr.ui.components.map.FollowingBusPill
 import com.feraxhp.tlr.ui.components.map.MapTopAppBar
+import com.feraxhp.tlr.transit.favorites.FavoriteCandidate
+import com.feraxhp.tlr.transit.favorites.TransitFavorite
 import com.feraxhp.tlr.map.location.rememberIsOnline
 import com.feraxhp.tlr.map.style.INTERACTIVE_LIVE_BUS_LAYER_IDS
 import com.feraxhp.tlr.map.style.INTERACTIVE_TRANSIT_LAYER_IDS
@@ -178,6 +185,9 @@ fun MapScreen(
     val searchQuery by mapVM.searchQuery.collectAsStateWithLifecycle()
     val searchResults by mapVM.searchResults.collectAsStateWithLifecycle()
     val nearbyStops by mapVM.nearbyStops.collectAsStateWithLifecycle()
+    val favorites by mapVM.favorites.collectAsStateWithLifecycle()
+    val activeFavoriteJourney by mapVM.activeFavoriteJourney.collectAsStateWithLifecycle()
+    val recalculatingFavorite by mapVM.recalculatingFavorite.collectAsStateWithLifecycle()
 
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner, mapVM) {
@@ -212,12 +222,41 @@ fun MapScreen(
 
     var sheetHeightDp        by remember { mutableStateOf(0.dp) }
     var isSearchActive       by remember { mutableStateOf(false) }
+    var contextMenuRequest   by remember { mutableStateOf<FavoriteContextMenuRequest?>(null) }
     var askedLocationOnEnter by rememberSaveable { mutableStateOf(false) }
     var pendingCenterOnUser  by remember { mutableStateOf(false) }
     var needsRouteRecenter   by remember { mutableStateOf(false) }
     var isMapReadyToMount    by remember { mutableStateOf(false) }
     var controlsEntered      by remember { mutableStateOf(false) }
     var detailLayersStage    by remember { mutableIntStateOf(0) }
+
+    val contextMenuBlur by animateDpAsState(
+        targetValue = if (contextMenuRequest != null) 14.dp else 0.dp,
+        animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
+        label = "favorite_context_menu_blur",
+    )
+
+    fun openFavoriteContextMenuForCandidate(candidate: FavoriteCandidate) {
+        val existing      = mapVM.findMatchingFavorite(candidate)
+        val replaceTarget = if (candidate is FavoriteCandidate.Journey) {
+            mapVM.recalculatingFavorite.value?.takeIf { it.id != existing?.id }
+        } else {
+            null
+        }
+        contextMenuRequest = FavoriteContextMenuRequest(
+            candidate = candidate,
+            existingFavorite = existing,
+            replaceTarget = replaceTarget,
+        )
+    }
+
+    fun openFavoriteContextMenuForSaved(favorite: TransitFavorite) {
+        contextMenuRequest = FavoriteContextMenuRequest(
+            candidate = FavoriteCandidate.fromFavorite(favorite),
+            existingFavorite = favorite,
+            replaceTarget = null,
+        )
+    }
 
     val isTmOnlyMode        by rememberUpdatedState(selectionState.isTmOnlyMode)
     val isPointSearchActive by rememberUpdatedState(selectionState.pointSearch.isActive)
@@ -415,14 +454,70 @@ fun MapScreen(
                 }
                 longClick {
                     onEvent { event ->
-                        val pos = event.position
-                        if (pos != null) {
-                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                            mapVM.onMapPointSelected(pos.longitude, pos.latitude)
-                            ClickResult.Consume
-                        } else {
-                            ClickResult.Pass
+                        val pos    = event.position
+                        val offset = event.screenOffset
+                        if (isPointSearchActive) {
+                            if (pos != null) {
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                mapVM.onMapPointSelected(pos.longitude, pos.latitude)
+                                return@onEvent ClickResult.Consume
+                            }
+                            return@onEvent ClickResult.Pass
                         }
+
+                        val hitBox = DpRect(
+                            left = offset.x - STOP_HIT_SLOP,
+                            top = offset.y - STOP_HIT_SLOP,
+                            right = offset.x + STOP_HIT_SLOP,
+                            bottom = offset.y + STOP_HIT_SLOP,
+                        )
+                        val queryLayers = if (isTmOnlyMode) {
+                            INTERACTIVE_TM_LAYER_IDS
+                        } else {
+                            INTERACTIVE_TRANSIT_LAYER_IDS
+                        }
+                        coroutineScope.launch {
+                            // 1. Long-pressing a live bus opens the blurred favorites menu for its route.
+                            val busFeatures = mapState.queryRenderedFeatures(
+                                rect = hitBox,
+                                layerIds = INTERACTIVE_LIVE_BUS_LAYER_IDS,
+                            )
+                            val vehicleId = busFeatures.firstNotNullOfOrNull { feature ->
+                                feature.properties?.get("vehicleId")?.jsonPrimitive?.contentOrNull
+                            }
+                            val hitBus = vehicleId?.let { id ->
+                                mapVM.liveBusState.value.buses.firstOrNull { it.vehicleId == id }
+                            }
+                            if (hitBus != null) {
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                openFavoriteContextMenuForCandidate(FavoriteCandidate.fromLiveBus(hitBus))
+                                return@launch
+                            }
+
+                            // 2. Long-pressing a station or stop opens the blurred favorites menu for it.
+                            val features = mapState.queryRenderedFeatures(
+                                rect = hitBox,
+                                layerIds = queryLayers,
+                            )
+                            val stopKey = features.firstNotNullOfOrNull { feature ->
+                                val props = feature.properties ?: return@firstNotNullOfOrNull null
+                                props["stationKey"]?.jsonPrimitive?.contentOrNull
+                                    ?: props["stopKey"]?.jsonPrimitive?.contentOrNull
+                            }
+                            val hitStop = stopKey?.let(mapVM::findStopByKey)
+                            if (hitStop != null) {
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                openFavoriteContextMenuForCandidate(FavoriteCandidate.fromStop(hitStop))
+                                return@launch
+                            }
+
+                            // 3. Long-pressing an empty map spot keeps point-to-point pin drop working.
+                            if (pos != null) {
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                mapVM.onMapPointSelected(pos.longitude, pos.latitude)
+                            }
+                        }
+                        ClickResult.Consume
                     }
                 }
             }
@@ -640,16 +735,23 @@ fun MapScreen(
             }
         }
 
-        if (isMapReadyToMount) {
-            MaplibreMap(
-                modifier = Modifier.fillMaxSize(),
-                state = mapState,
-                cameraConstraints = BogotaMapConfig.cameraConstraints,
-                interactions = mapInteractions,
-                uiOptions = uiOptions,
-                overlay = { include(MapOverlay.None) },
-            )
-        }
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .then(
+                    if (contextMenuBlur > 0.dp) Modifier.blur(contextMenuBlur) else Modifier,
+                ),
+        ) {
+            if (isMapReadyToMount) {
+                MaplibreMap(
+                    modifier = Modifier.fillMaxSize(),
+                    state = mapState,
+                    cameraConstraints = BogotaMapConfig.cameraConstraints,
+                    interactions = mapInteractions,
+                    uiOptions = uiOptions,
+                    overlay = { include(MapOverlay.None) },
+                )
+            }
 
         val pillEnter = remember {
             expandVertically(
@@ -687,6 +789,11 @@ fun MapScreen(
                 feedState = liveBusState,
                 onTogglePause = mapVM::toggleRealtimePaused,
                 onRefreshClick = mapVM::refreshLiveBusesNow,
+                isOnline = isOnline,
+            )
+
+            InactiveLiveRoutesPill(
+                feedState = liveBusState,
                 isOnline = isOnline,
             )
 
@@ -902,6 +1009,8 @@ fun MapScreen(
         TransitSelectionOverlay(
             selectionState = selectionState,
             liveBusState = liveBusState,
+            activeFavoriteJourney = activeFavoriteJourney,
+            recalculatingFavorite = recalculatingFavorite,
             transferAccentColor = transitColors.transferHighlight,
             originZoneColor = transitColors.originZone,
             sitpColor = transitColors.sitp,
@@ -910,6 +1019,9 @@ fun MapScreen(
             onSelectJourney = mapVM::selectJourney,
             onCloseActiveJourney = mapVM::closeActiveJourney,
             onSelectActiveJourneyLegRoute = mapVM::selectActiveJourneyLegRoute,
+            onRecalculateActiveFavorite = mapVM::recalculateActiveFavoriteJourney,
+            onDismissRecalculatingFavorite = mapVM::dismissRecalculatingFavorite,
+            onLongPressCandidate = ::openFavoriteContextMenuForCandidate,
             onFocusActiveJourneyStop = ::focusActiveJourneyStop,
             onFocusLiveBus = ::focusLiveBus,
             onCenterLiveBus = { bus -> focusCoordinates(bus.displayLon, bus.displayLat, STOP_FOCUS_DEG) },
@@ -988,6 +1100,7 @@ fun MapScreen(
                 searchQuery = searchQuery,
                 searchResults = searchResults,
                 nearbyStops = nearbyStops,
+                favorites = favorites,
                 isTmOnlyMode = selectionState.isTmOnlyMode,
                 onBackClick = { navigator.pop() },
                 onOpenSearch = { isSearchActive = true },
@@ -998,11 +1111,26 @@ fun MapScreen(
                 onSearchQueryChange = mapVM::updateSearchQuery,
                 onSelectStop = mapVM::onStopTapped,
                 onSelectRoute = mapVM::openRouteDetail,
+                onSelectFavorite = mapVM::openFavorite,
+                onLongPressCandidate = ::openFavoriteContextMenuForCandidate,
+                onLongPressFavorite = ::openFavoriteContextMenuForSaved,
                 modifier = Modifier
                     .statusBarsPadding()
                     .padding(start = 12.dp, top = 8.dp, end = 12.dp),
             )
         }
+        }
+
+        FavoriteContextMenuOverlay(
+            request = contextMenuRequest,
+            onDismiss = { contextMenuRequest = null },
+            onAddFavorite = { candidate -> mapVM.addFavorite(candidate) },
+            onRenameFavorite = { id, newName -> mapVM.renameFavorite(id, newName) },
+            onDeleteFavorite = { id -> mapVM.deleteFavorite(id) },
+            onReplaceFavoriteJourney = { id, journey ->
+                mapVM.replaceFavoriteJourney(id, journey)
+            },
+        )
     }
 }
 

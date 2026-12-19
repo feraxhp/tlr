@@ -38,6 +38,8 @@ import org.maplibre.compose.layers.LineLayer
 import com.feraxhp.tlr.transit.realtime.LiveBusGeoJsonBundle
 
 
+private const val LAYER_LIVE_BUS_APPROACHING_CASING    = "tlr_live_bus_approaching_casing"
+private const val LAYER_LIVE_BUS_APPROACHING_DASH      = "tlr_live_bus_approaching_dash"
 private const val LAYER_LIVE_BUS_PREDICTION_TRAIL      = "tlr_live_bus_prediction_trail"
 private const val LAYER_LIVE_BUS_CERTAIN_RING          = "tlr_live_bus_certain_ring"
 private const val LAYER_LIVE_BUS_CERTAIN_CORE          = "tlr_live_bus_certain_core"
@@ -100,11 +102,12 @@ fun LiveBusLayers(
     labelTextColor: Color,
     selectedHaloColor: Color,
 ) {
-    val trailsSource  = rememberGeoJsonSource(data = GeoJsonData.JsonString(bundle.trailsJson))
-    val certainSource = rememberGeoJsonSource(data = GeoJsonData.JsonString(bundle.certainPointsJson))
-    val bodiesSource  = rememberGeoJsonSource(data = GeoJsonData.JsonString(bundle.bodiesJson))
-    val detailsSource = rememberGeoJsonSource(data = GeoJsonData.JsonString(bundle.detailsJson))
-    val markersSource = rememberGeoJsonSource(data = GeoJsonData.JsonString(bundle.markersJson))
+    val approachingSource = rememberGeoJsonSource(data = GeoJsonData.JsonString(bundle.approachingSegmentsJson))
+    val trailsSource      = rememberGeoJsonSource(data = GeoJsonData.JsonString(bundle.trailsJson))
+    val certainSource     = rememberGeoJsonSource(data = GeoJsonData.JsonString(bundle.certainPointsJson))
+    val bodiesSource      = rememberGeoJsonSource(data = GeoJsonData.JsonString(bundle.bodiesJson))
+    val detailsSource     = rememberGeoJsonSource(data = GeoJsonData.JsonString(bundle.detailsJson))
+    val markersSource     = rememberGeoJsonSource(data = GeoJsonData.JsonString(bundle.markersJson))
 
     val bodyColorExpr   = feature["bodyColorHex"].convertToColor(const(selectedHaloColor))
     val polyColorExpr   = feature["colorHex"].convertToColor(const(selectedHaloColor))
@@ -176,6 +179,41 @@ fun LiveBusLayers(
         input = zoom(),
         BUS_3D_MIN_ZOOM to const(0.0f),
         BUS_3D_FADE_IN_END to const(0.36f),
+    )
+
+    // 0. Dashed route slice from the closest upstream approaching bus to each boarding/transfer station.
+    LineLayer(
+        id = LAYER_LIVE_BUS_APPROACHING_CASING,
+        source = approachingSource,
+        color = const(dotHaloColor),
+        opacity = const(0.82f),
+        width = interpolate(
+            type = linear(),
+            input = zoom(),
+            10f to const(5.2.dp),
+            15f to const(6.8.dp),
+            18f to const(8.0.dp),
+        ),
+        cap = const(LineCap.Round),
+        join = const(LineJoin.Round),
+        dasharray = const(listOf(1.8f, 1.7f)),
+    )
+
+    LineLayer(
+        id = LAYER_LIVE_BUS_APPROACHING_DASH,
+        source = approachingSource,
+        color = polyColorExpr,
+        opacity = const(0.95f),
+        width = interpolate(
+            type = linear(),
+            input = zoom(),
+            10f to const(3.2.dp),
+            15f to const(4.2.dp),
+            18f to const(5.2.dp),
+        ),
+        cap = const(LineCap.Round),
+        join = const(LineJoin.Round),
+        dasharray = const(listOf(1.8f, 1.7f)),
     )
 
     // 1. Dashed street path connecting the last 100% official point to the predicted bus.

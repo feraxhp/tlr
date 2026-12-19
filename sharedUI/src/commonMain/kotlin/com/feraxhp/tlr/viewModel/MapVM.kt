@@ -23,7 +23,12 @@ import androidx.lifecycle.ViewModel
 
 import co.touchlab.kermit.Logger
 
+import com.feraxhp.tlr.transit.favorites.TransitFavoritesRepository
+import com.feraxhp.tlr.transit.favorites.FavoriteCandidate
+import com.feraxhp.tlr.transit.favorites.SavedJourneyLeg
+import com.feraxhp.tlr.transit.favorites.TransitFavorite
 import com.feraxhp.tlr.transit.realtime.TransitRealtimePreferences
+import com.feraxhp.tlr.transit.realtime.ApproachingLegTarget
 import com.feraxhp.tlr.transit.realtime.KtorTransitRealtimeApi
 import com.feraxhp.tlr.transit.realtime.LiveBusGeoJsonBundle
 import com.feraxhp.tlr.transit.realtime.LiveBusCoordinator
@@ -95,6 +100,7 @@ private data class SelectionInput(
     val selectedJourneyIds: Set<String>          = emptySet(),
     val activeJourneyId: String?                 = null,
     val activeJourneyLegRoutes: Map<Int, String> = emptyMap(),
+    val savedJourneyLegs: List<SavedJourneyLeg>  = emptyList(),
     val inspectedRouteId: String?                = null,
     val sitpDestinationRadiusMeters: Int         = 0,
     val pointSearchActive: Boolean               = false,
@@ -110,14 +116,46 @@ private data class SelectionInput(
 /**
  * Activity-scoped ViewModel managing Bogotá transit station synchronization, directional
  * multi-station and route selection state, paired transfer journey computation, live GTFS-RT
- * bus tracking, live search, SITP/trunk layer visibility, and GeoJSON serialization.
+ * bus tracking, user favorites, live search, SITP/trunk layer visibility, and GeoJSON
+ * serialization.
  */
 class MapVM(
     private val repository: TransitRepository,
     realtimeApi: TransitRealtimeApi = KtorTransitRealtimeApi(),
     realtimePreferences: TransitRealtimePreferences = TransitRealtimePreferences(),
+    private val favoritesRepository: TransitFavoritesRepository = TransitFavoritesRepository(),
 ) : ViewModel() {
     val syncState: StateFlow<TransitSyncState> = repository.syncState
+
+    val favorites: StateFlow<List<TransitFavorite>> = favoritesRepository.favorites
+
+    private val _activeFavoriteJourneyId = MutableStateFlow<String?>(null)
+    val activeFavoriteJourney: StateFlow<TransitFavorite.Journey?> = combine(
+        _activeFavoriteJourneyId,
+        favorites,
+    ) { activeId, list ->
+        if (activeId == null) null
+        else list.firstOrNull { it.id == activeId } as? TransitFavorite.Journey
+    }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000),
+            initialValue = null,
+        )
+
+    private val _recalculatingFavoriteId = MutableStateFlow<String?>(null)
+    val recalculatingFavorite: StateFlow<TransitFavorite.Journey?> = combine(
+        _recalculatingFavoriteId,
+        favorites,
+    ) { recalcId, list ->
+        if (recalcId == null) null
+        else list.firstOrNull { it.id == recalcId } as? TransitFavorite.Journey
+    }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000),
+            initialValue = null,
+        )
 
     private val _showSitpZones = MutableStateFlow(false)
     val showSitpZones: StateFlow<Boolean> = _showSitpZones.asStateFlow()
@@ -227,6 +265,7 @@ class MapVM(
             pointSearchInput = pointInput,
             activeJourneyId = input.activeJourneyId,
             activeJourneyLegRouteOverrides = input.activeJourneyLegRoutes,
+            savedJourneyLegs = input.savedJourneyLegs,
         )
     }
         .flowOn(Dispatchers.Default)
@@ -270,6 +309,26 @@ class MapVM(
             initialValue = null,
         )
 
+    private val approachingLegTargets: StateFlow<List<ApproachingLegTarget>> = selectionState
+        .map { state ->
+            if (state.inspectedRoute != null) return@map emptyList()
+            val journey = state.activeJourney ?: return@map emptyList()
+            journey.legs.map { leg ->
+                ApproachingLegTarget(
+                    legIndex = leg.legIndex,
+                    routeId = leg.activeRoute.id,
+                    stopKey = leg.fromStopKey,
+                    stopName = leg.fromStopName,
+                )
+            }
+        }
+        .distinctUntilChanged()
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000),
+            initialValue = emptyList(),
+        )
+
     private val liveBusCoordinator = LiveBusCoordinator(
         scope = viewModelScope,
         api = realtimeApi,
@@ -279,6 +338,7 @@ class MapVM(
         trackedRouteIdsFlow = trackedLiveRouteIds,
         isActiveJourneyFlow = isActiveJourneyOpen,
         boardingStopFlow = boardingStopTarget,
+        approachingTargetsFlow = approachingLegTargets,
         userLocationFlow = _userLocation.asStateFlow(),
     )
 
@@ -438,6 +498,8 @@ class MapVM(
      * `"Mi ubicación"` and prepares the map to pick the destination point.
      */
     fun togglePointSearchMode() {
+        _activeFavoriteJourneyId.value = null
+        _recalculatingFavoriteId.value = null
         _selectionInput.update { current ->
             if (current.pointSearchActive) {
                 SelectionInput()
@@ -463,6 +525,8 @@ class MapVM(
         explicitLabel: String? = null,
     ) {
         if (!longitude.isFinite() || !latitude.isFinite()) return
+        _activeFavoriteJourneyId.value = null
+        _recalculatingFavoriteId.value = null
         val label = explicitLabel?.takeIf { it.isNotBlank() }
             ?: resolveFriendlyPointLabel(longitude, latitude, stopDirectory.value)
         val anchor = PointAnchor(
@@ -663,6 +727,8 @@ class MapVM(
             )
             return
         }
+        _activeFavoriteJourneyId.value = null
+        _recalculatingFavoriteId.value = null
         _selectionInput.update { current ->
             if (stopKey in current.selectedStopKeys) {
                 val remaining = current.selectedStopKeys.filterNot { it == stopKey }
@@ -673,6 +739,7 @@ class MapVM(
                     selectedJourneyIds = emptySet(),
                     activeJourneyId = null,
                     activeJourneyLegRoutes = emptyMap(),
+                    savedJourneyLegs = emptyList(),
                     inspectedRouteId = null,
                     isSheetDismissed = remaining.isNotEmpty() && current.isSheetDismissed,
                 )
@@ -686,6 +753,7 @@ class MapVM(
                     selectedJourneyIds = emptySet(),
                     activeJourneyId = null,
                     activeJourneyLegRoutes = emptyMap(),
+                    savedJourneyLegs = emptyList(),
                     inspectedRouteId = null,
                     isSheetDismissed = false,
                 )
@@ -694,6 +762,8 @@ class MapVM(
     }
 
     fun removeSelectedStop(stopKey: String) {
+        _activeFavoriteJourneyId.value = null
+        _recalculatingFavoriteId.value = null
         _selectionInput.update { current ->
             val remaining = current.selectedStopKeys.filterNot { it == stopKey }
             current.copy(
@@ -703,6 +773,7 @@ class MapVM(
                 selectedJourneyIds = emptySet(),
                 activeJourneyId = null,
                 activeJourneyLegRoutes = emptyMap(),
+                savedJourneyLegs = emptyList(),
                 inspectedRouteId = null,
                 isSheetDismissed = remaining.isNotEmpty() && current.isSheetDismissed,
             )
@@ -714,6 +785,8 @@ class MapVM(
      * journey picks so directional routes recalculate immediately.
      */
     fun reverseStopOrder() {
+        _activeFavoriteJourneyId.value = null
+        _recalculatingFavoriteId.value = null
         _selectionInput.update { current ->
             if (current.selectedStopKeys.size < 2) return@update current
             current.copy(
@@ -721,6 +794,7 @@ class MapVM(
                 selectedJourneyIds = emptySet(),
                 activeJourneyId = null,
                 activeJourneyLegRoutes = emptyMap(),
+                savedJourneyLegs = emptyList(),
                 inspectedRouteId = null,
             )
         }
@@ -732,6 +806,8 @@ class MapVM(
      */
     fun reorderSelectedStop(fromIndex: Int, toIndex: Int) {
         if (fromIndex == toIndex) return
+        _activeFavoriteJourneyId.value = null
+        _recalculatingFavoriteId.value = null
         _selectionInput.update { current ->
             if (fromIndex !in current.selectedStopKeys.indices) return@update current
             if (toIndex !in current.selectedStopKeys.indices) return@update current
@@ -743,6 +819,7 @@ class MapVM(
                 selectedJourneyIds = emptySet(),
                 activeJourneyId = null,
                 activeJourneyLegRoutes = emptyMap(),
+                savedJourneyLegs = emptyList(),
                 inspectedRouteId = null,
             )
         }
@@ -828,11 +905,13 @@ class MapVM(
      *   navigating the Bottom Sheet into step-by-step ride mode and tracking its live buses.
      */
     fun selectJourney(journeyId: String) {
+        _activeFavoriteJourneyId.value = null
         _selectionInput.update { current ->
             if (current.selectedJourneyIds == setOf(journeyId)) {
                 current.copy(
                     activeJourneyId = journeyId,
                     activeJourneyLegRoutes = emptyMap(),
+                    savedJourneyLegs = emptyList(),
                     isSheetDismissed = false,
                 )
             } else {
@@ -840,6 +919,7 @@ class MapVM(
                     selectedJourneyIds = setOf(journeyId),
                     activeJourneyId = null,
                     activeJourneyLegRoutes = emptyMap(),
+                    savedJourneyLegs = emptyList(),
                     isSheetDismissed = false,
                 )
             }
@@ -851,6 +931,7 @@ class MapVM(
      * the journey highlighted on the map.
      */
     fun closeActiveJourney() {
+        _activeFavoriteJourneyId.value = null
         _selectionInput.update { current ->
             if (current.activeJourneyId == null) {
                 current
@@ -858,6 +939,7 @@ class MapVM(
                 current.copy(
                     activeJourneyId = null,
                     activeJourneyLegRoutes = emptyMap(),
+                    savedJourneyLegs = emptyList(),
                 )
             }
         }
@@ -873,6 +955,113 @@ class MapVM(
                 activeJourneyLegRoutes = current.activeJourneyLegRoutes + (legIndex to routeId),
             )
         }
+    }
+
+    /**
+     * Opens a saved [TransitFavorite] directly on the map:
+     * - [TransitFavorite.Station] selects the stop.
+     * - [TransitFavorite.Route] opens Route Detail inspection and tracks its live buses.
+     * - [TransitFavorite.Journey] restores the saved stops and chosen leg routes into Active
+     *   Journey mode without recalculating or overwriting the favorite.
+     */
+    fun openFavorite(favorite: TransitFavorite) {
+        liveBusCoordinator.selectVehicle(null)
+        _recalculatingFavoriteId.value = null
+
+        when (favorite) {
+            is TransitFavorite.Station -> {
+                _activeFavoriteJourneyId.value = null
+                _selectionInput.value = SelectionInput(
+                    selectedStopKeys = listOf(favorite.stopKey),
+                    isSheetDismissed = false,
+                )
+            }
+            is TransitFavorite.Route -> {
+                _activeFavoriteJourneyId.value = null
+                _selectionInput.value = SelectionInput(
+                    inspectedRouteId = favorite.routeId,
+                    isSheetDismissed = false,
+                )
+            }
+            is TransitFavorite.Journey -> {
+                _activeFavoriteJourneyId.value = favorite.id
+                val legOverrides = favorite.legs.mapIndexed { idx, leg -> idx to leg.routeId }.toMap()
+                _selectionInput.value = SelectionInput(
+                    selectedStopKeys = favorite.stopKeys,
+                    selectedJourneyIds = setOf(favorite.journeyId),
+                    activeJourneyId = favorite.journeyId,
+                    activeJourneyLegRoutes = legOverrides,
+                    savedJourneyLegs = favorite.legs,
+                    sitpDestinationRadiusMeters = favorite.sitpDestinationRadiusMeters,
+                    isSheetDismissed = false,
+                )
+            }
+        }
+    }
+
+    /**
+     * Exits the currently opened favorite journey and shows recalculated journey options for
+     * its stops without modifying the saved favorite. Long-pressing any recalculated option
+     * allows either saving it as a new favorite or replacing this favorite with confirmation.
+     */
+    fun recalculateActiveFavoriteJourney() {
+        val activeFav = activeFavoriteJourney.value ?: return
+        liveBusCoordinator.selectVehicle(null)
+        _recalculatingFavoriteId.value = activeFav.id
+        _activeFavoriteJourneyId.value = null
+        _selectionInput.update { current ->
+            current.copy(
+                selectedJourneyIds = emptySet(),
+                activeJourneyId = null,
+                activeJourneyLegRoutes = emptyMap(),
+                savedJourneyLegs = emptyList(),
+                inspectedRouteId = null,
+                isSheetDismissed = false,
+            )
+        }
+    }
+
+    fun dismissRecalculatingFavorite() {
+        _recalculatingFavoriteId.value = null
+    }
+
+    fun findStopByKey(stopKey: String): SelectedStop? =
+        stopDirectory.value.resolveStop(stopKey)
+
+    fun findMatchingFavorite(candidate: FavoriteCandidate): TransitFavorite? =
+        favoritesRepository.findMatch(candidate)
+
+    fun addFavorite(
+        candidate: FavoriteCandidate,
+        customName: String? = null,
+    ): TransitFavorite = favoritesRepository.add(candidate, customName)
+
+    fun renameFavorite(
+        favoriteId: String,
+        newName: String,
+    ): Boolean = favoritesRepository.rename(favoriteId, newName)
+
+    fun deleteFavorite(favoriteId: String): Boolean {
+        val deleted = favoritesRepository.delete(favoriteId)
+        if (deleted) {
+            if (_activeFavoriteJourneyId.value == favoriteId) {
+                _activeFavoriteJourneyId.value = null
+            }
+            if (_recalculatingFavoriteId.value == favoriteId) {
+                _recalculatingFavoriteId.value = null
+            }
+        }
+        return deleted
+    }
+
+    fun replaceFavoriteJourney(
+        favoriteId: String,
+        candidate: FavoriteCandidate.Journey,
+    ): TransitFavorite.Journey? {
+        val replaced = favoritesRepository.replaceJourney(favoriteId, candidate) ?: return null
+        _recalculatingFavoriteId.value = null
+        openFavorite(replaced)
+        return replaced
     }
 
     fun setRealtimePollingActive(isForeground: Boolean) {
@@ -927,6 +1116,8 @@ class MapVM(
     }
 
     fun clearSelection() {
+        _activeFavoriteJourneyId.value = null
+        _recalculatingFavoriteId.value = null
         _selectionInput.value = SelectionInput()
     }
 

@@ -1,8 +1,10 @@
 package com.feraxhp.tlr.ui.components.map
 
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.fillMaxSize
@@ -23,11 +25,14 @@ import androidx.compose.material.icons.automirrored.rounded.DirectionsWalk
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.DirectionsBus
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.material.icons.Icons
@@ -46,15 +51,20 @@ import com.feraxhp.tlr.transit.ActiveJourneyStopRole
 import com.feraxhp.tlr.transit.ActiveJourneyDetail
 import com.feraxhp.tlr.transit.ActiveJourneyStop
 import com.feraxhp.tlr.map.style.TransitZoneColors
+import com.feraxhp.tlr.transit.TransitRoute
 
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun ActiveJourneyHeader(
     detail: ActiveJourneyDetail,
     liveBusState: LiveBusFeedState,
     onBack: () -> Unit,
     onDismissSheet: () -> Unit,
+    activeFavoriteName: String? = null,
+    onLongPressJourney: () -> Unit = {},
 ) {
+    val haptic   = LocalHapticFeedback.current
     val subtitle = when {
         liveBusState.isLoading && liveBusState.buses.isEmpty() -> "Buscando buses en vivo..."
         liveBusState.buses.isEmpty()                           -> "Sin buses en vivo ahora"
@@ -82,9 +92,21 @@ internal fun ActiveJourneyHeader(
             )
         }
 
-        Column(modifier = Modifier.weight(1f)) {
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .clip(RoundedCornerShape(10.dp))
+                .combinedClickable(
+                    onClick = {},
+                    onLongClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        onLongPressJourney()
+                    },
+                )
+                .padding(vertical = 2.dp),
+        ) {
             Text(
-                text = detail.title,
+                text = activeFavoriteName ?: detail.title,
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
@@ -114,7 +136,7 @@ internal fun ActiveJourneyHeader(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
 @Composable
 internal fun ActiveJourneyBody(
     detail: ActiveJourneyDetail,
@@ -124,8 +146,14 @@ internal fun ActiveJourneyBody(
     onOpenRouteDetail: (String) -> Unit,
     onFocusStop: (ActiveJourneyStop) -> Unit,
     onFocusBus: (LiveBusState) -> Unit,
+    isOpenedFromFavorite: Boolean = false,
+    onRecalculateFavorite: () -> Unit = {},
+    onLongPressJourney: () -> Unit = {},
+    onLongPressBus: (LiveBusState) -> Unit = {},
+    onLongPressRoute: (TransitRoute) -> Unit = {},
 ) {
     val colorScheme = MaterialTheme.colorScheme
+    val haptic      = LocalHapticFeedback.current
 
     LazyColumn(
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
@@ -145,7 +173,16 @@ internal fun ActiveJourneyBody(
             Surface(
                 shape = RoundedCornerShape(16.dp),
                 color = colorScheme.surfaceContainer,
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .combinedClickable(
+                        onClick = {},
+                        onLongClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            onLongPressJourney()
+                        },
+                    ),
             ) {
                 Column(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -179,6 +216,37 @@ internal fun ActiveJourneyBody(
                             containerColor = colorScheme.primaryContainer,
                             contentColor = colorScheme.onPrimaryContainer,
                         )
+
+                        if (isOpenedFromFavorite) {
+                            Surface(
+                                shape = CircleShape,
+                                color = colorScheme.tertiaryContainer,
+                                contentColor = colorScheme.onTertiaryContainer,
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .clickable {
+                                        haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
+                                        onRecalculateFavorite()
+                                    },
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Refresh,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(13.dp),
+                                    )
+                                    Text(
+                                        text = "Recalcular",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                }
+                            }
+                        }
                     }
 
                     if (detail.usesNearbyOrigin) {
@@ -207,6 +275,10 @@ internal fun ActiveJourneyBody(
                                     bus = bus,
                                     isSelected = bus.vehicleId == liveBusState.selectedVehicleId,
                                     onClick = { onFocusBus(bus) },
+                                    onLongClick = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        onLongPressBus(bus)
+                                    },
                                 )
                             }
                         }
@@ -223,6 +295,10 @@ internal fun ActiveJourneyBody(
                     liveCount = liveBusState.buses.count { it.route.id == leg.activeRoute.id },
                     onSelectLegRoute = { routeId -> onSelectLegRoute(leg.legIndex, routeId) },
                     onOpenRouteDetail = { onOpenRouteDetail(leg.activeRoute.id) },
+                    onLongPressRoute = { route ->
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        onLongPressRoute(route)
+                    },
                 )
             }
 
@@ -252,6 +328,7 @@ private fun ActiveJourneyLegHeaderCard(
     liveCount: Int,
     onSelectLegRoute: (String) -> Unit,
     onOpenRouteDetail: () -> Unit,
+    onLongPressRoute: (TransitRoute) -> Unit,
 ) {
     val colorScheme = MaterialTheme.colorScheme
 
@@ -273,6 +350,7 @@ private fun ActiveJourneyLegHeaderCard(
                     shortName = leg.activeRoute.shortName,
                     colorHex = leg.activeRoute.colorHex,
                     onClick = onOpenRouteDetail,
+                    onLongClick = { onLongPressRoute(leg.activeRoute) },
                 )
 
                 Column(modifier = Modifier.weight(1f)) {
@@ -441,11 +519,13 @@ private fun ActiveJourneyStopRow(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ActiveLiveBusChip(
     bus: LiveBusState,
     isSelected: Boolean,
     onClick: () -> Unit,
+    onLongClick: () -> Unit,
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val bodyColor   = remember(bus.livery.bodyColorHex, colorScheme.primary) {
@@ -469,7 +549,10 @@ private fun ActiveLiveBusChip(
         border = if (isSelected) BorderStroke(1.2.dp, colorScheme.primary) else null,
         modifier = Modifier
             .clip(CircleShape)
-            .clickable(onClick = onClick),
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = onLongClick,
+            ),
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,

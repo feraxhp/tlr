@@ -7,6 +7,7 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlin.test.Test
 
+import com.feraxhp.tlr.ui.components.map.formatInactiveLiveRoutesLabel
 import com.feraxhp.tlr.transit.data.entities.TmStationEntity
 import com.feraxhp.tlr.transit.TransitStopDirectory
 import com.feraxhp.tlr.transit.TransitRouteIndex
@@ -277,6 +278,219 @@ class LiveBusTrackerTest {
         assertTrue(bundle.detailsJson.contains("\"colorHex\":\"#263238\""))
         assertTrue(bundle.detailsJson.contains("\"colorHex\":\"#ECEFF1\""))
         assertTrue(bundle.detailsJson.contains("\"colorHex\":\"#1E293B\""))
+    }
+
+    @Test
+    fun buildsDashedApproachingSegmentsForFirstAndTransferStationsFromClosestUpstreamBuses() {
+        val stations = listOf(
+            tmStation(1, "Origen",     4.6000, -74.0700),
+            tmStation(2, "Boarding",   4.6100, -74.0700),
+            tmStation(3, "Transfer",   4.6200, -74.0700),
+            tmStation(4, "Destino",    4.6300, -74.0700),
+        )
+        val directory = TransitStopDirectory.build(stations, emptyList(), emptyList())
+
+        val routeA = TransitRoute(
+            id = "route-a",
+            gtfsRouteIds = setOf("gtfs-a"),
+            shortName = "A10",
+            longName = "Transfer",
+            agency = TransitAgency.TRANSMILENIO,
+            colorHex = "#D32F2F",
+            stops = listOf(
+                TransitRouteStop("tm:1", "A"),
+                TransitRouteStop("tm:2", "B"),
+                TransitRouteStop("tm:3", "C"),
+            ),
+            encodedPolyline = encodePolyline(
+                listOf(
+                    -74.0700 to 4.6000,
+                    -74.0700 to 4.6100,
+                    -74.0700 to 4.6200,
+                ),
+            ),
+            stopKeySet = setOf("tm:1", "tm:2", "tm:3"),
+            wagonByStopKey = mapOf("tm:1" to "A", "tm:2" to "B", "tm:3" to "C"),
+        )
+        val routeB = TransitRoute(
+            id = "route-b",
+            gtfsRouteIds = setOf("gtfs-b"),
+            shortName = "B20",
+            longName = "Destino",
+            agency = TransitAgency.TRANSMILENIO,
+            colorHex = "#1565C0",
+            stops = listOf(
+                TransitRouteStop("tm:2", "A"),
+                TransitRouteStop("tm:3", "B"),
+                TransitRouteStop("tm:4", "C"),
+            ),
+            encodedPolyline = encodePolyline(
+                listOf(
+                    -74.0700 to 4.6100,
+                    -74.0700 to 4.6200,
+                    -74.0700 to 4.6300,
+                ),
+            ),
+            stopKeySet = setOf("tm:2", "tm:3", "tm:4"),
+            wagonByStopKey = mapOf("tm:2" to "A", "tm:3" to "B", "tm:4" to "C"),
+        )
+        val index   = TransitRouteIndex(version = "test", routes = listOf(routeA, routeB))
+        val tracker = LiveBusTracker()
+
+        // On route A (target tm:2 at lat=4.6100):
+        // - bus-a-far is upstream at 4.6020
+        // - bus-a-close is upstream at 4.6070 (closest upstream -> must win!)
+        // - bus-a-past already passed tm:2 at 4.6140 (must be ignored)
+        // On route B (target tm:3 at lat=4.6200):
+        // - bus-b-close is upstream at 4.6150 (must win for transfer leg 1!)
+        tracker.ingestPositions(
+            snapshot = GtfsRtPositionsSnapshot(
+                headerTimestampSeconds = 2_000L,
+                fetchedAtEpochMillis = 2_000_000L,
+                vehicles = listOf(
+                    rawVehicle("bus-a-far",   "gtfs-a", -74.0700, 4.6020, 2_000L),
+                    rawVehicle("bus-a-close", "gtfs-a", -74.0700, 4.6070, 2_000L),
+                    rawVehicle("bus-a-past",  "gtfs-a", -74.0700, 4.6140, 2_000L),
+                    rawVehicle("bus-b-close", "gtfs-b", -74.0700, 4.6150, 2_000L),
+                ),
+            ),
+            activeRouteIds = setOf(routeA.id, routeB.id),
+            routeIndex = index,
+            directory = directory,
+        )
+
+        val state = tracker.projectState(
+            activeRouteIds = setOf(routeA.id, routeB.id),
+            nowEpochMillis = 2_005_000L,
+            directory = directory,
+            isLoading = false,
+            isRefreshing = false,
+            errorMessage = null,
+            selectedVehicleId = null,
+            isCustomServer = false,
+            approachingTargets = listOf(
+                ApproachingLegTarget(legIndex = 0, routeId = routeA.id, stopKey = "tm:2", stopName = "Boarding"),
+                ApproachingLegTarget(legIndex = 1, routeId = routeB.id, stopKey = "tm:3", stopName = "Transfer"),
+            ),
+            routeIndex = index,
+        )
+
+        assertEquals(2, state.approachingSegments.size)
+
+        val leg0 = state.approachingSegments.first { it.legIndex == 0 }
+        assertEquals("bus-a-close", leg0.vehicleId)
+        assertEquals("tm:2", leg0.stopKey)
+        assertTrue(leg0.coords.size >= 2)
+        assertTrue(abs(leg0.coords.first().second - 4.6070) < 0.0005)
+        assertTrue(abs(leg0.coords.last().second  - 4.6100) < 0.0005)
+
+        val leg1 = state.approachingSegments.first { it.legIndex == 1 }
+        assertEquals("bus-b-close", leg1.vehicleId)
+        assertEquals("tm:3", leg1.stopKey)
+        assertTrue(leg1.coords.size >= 2)
+        assertTrue(abs(leg1.coords.first().second - 4.6150) < 0.0005)
+        assertTrue(abs(leg1.coords.last().second  - 4.6200) < 0.0005)
+
+        val bundle = LiveBusGeoJson.buildBundle(
+            buses = state.buses,
+            selectedVehicleId = null,
+            approachingSegments = state.approachingSegments,
+        )
+        assertTrue(bundle.approachingSegmentsJson.contains("\"vehicleId\":\"bus-a-close\""))
+        assertTrue(bundle.approachingSegmentsJson.contains("\"vehicleId\":\"bus-b-close\""))
+        assertTrue(bundle.approachingSegmentsJson.contains("\"colorHex\":\"#D32F2F\""))
+        assertTrue(bundle.approachingSegmentsJson.contains("\"colorHex\":\"#1565C0\""))
+    }
+
+    @Test
+    fun reportsInactiveTrackedRoutesAndFormatsStatusPillLabel() {
+        val (directory, _, routeB75) = buildNorthboundCorridorFixture()
+        val routeH15 = routeB75.copy(
+            id = "route-h15",
+            gtfsRouteIds = setOf("gtfs-h15"),
+            shortName = "H15",
+            longName = "Portal Tunal",
+        )
+        val index   = TransitRouteIndex(version = "test", routes = listOf(routeB75, routeH15))
+        val tracker = LiveBusTracker()
+
+        // Snapshot where only B75 has an active bus and H15 has none.
+        tracker.ingestPositions(
+            snapshot = GtfsRtPositionsSnapshot(
+                headerTimestampSeconds = 3_000L,
+                fetchedAtEpochMillis = 3_000_000L,
+                vehicles = listOf(rawVehicle("bus-1", "gtfs-b75", -74.0700, 4.6050, 3_000L)),
+            ),
+            activeRouteIds = setOf(routeB75.id, routeH15.id),
+            routeIndex = index,
+            directory = directory,
+        )
+
+        val multiState = tracker.projectState(
+            activeRouteIds = setOf(routeB75.id, routeH15.id),
+            nowEpochMillis = 3_005_000L,
+            directory = directory,
+            isLoading = false,
+            isRefreshing = false,
+            errorMessage = null,
+            selectedVehicleId = null,
+            isCustomServer = false,
+            routeIndex = index,
+        )
+        assertEquals(listOf("H15"), multiState.inactiveRouteShortNames)
+        assertEquals(
+            "Sin buses activos: H15",
+            formatInactiveLiveRoutesLabel(
+                trackedRouteCount = multiState.trackedRouteIds.size,
+                inactiveRouteShortNames = multiState.inactiveRouteShortNames,
+            ),
+        )
+
+        // Single tracked route with zero buses suppresses route name for a cleaner pill.
+        val singleInactive = tracker.projectState(
+            activeRouteIds = setOf(routeH15.id),
+            nowEpochMillis = 3_005_000L,
+            directory = directory,
+            isLoading = false,
+            isRefreshing = false,
+            errorMessage = null,
+            selectedVehicleId = null,
+            isCustomServer = false,
+            routeIndex = index,
+        )
+        assertEquals(listOf("H15"), singleInactive.inactiveRouteShortNames)
+        assertEquals(
+            "Sin buses activos",
+            formatInactiveLiveRoutesLabel(
+                trackedRouteCount = singleInactive.trackedRouteIds.size,
+                inactiveRouteShortNames = singleInactive.inactiveRouteShortNames,
+            ),
+        )
+
+        // Loading or error states must hide inactive route pill until real data arrives.
+        val loadingState = tracker.projectState(
+            activeRouteIds = setOf(routeH15.id),
+            nowEpochMillis = 3_005_000L,
+            directory = directory,
+            isLoading = true,
+            isRefreshing = false,
+            errorMessage = null,
+            selectedVehicleId = null,
+            isCustomServer = false,
+            routeIndex = index,
+        )
+        assertTrue(loadingState.inactiveRouteShortNames.isEmpty())
+
+        // Label formatting caps visible route badges at 2 and summarizes overflow with +N.
+        assertEquals(
+            "Sin buses activos: A10, B20",
+            formatInactiveLiveRoutesLabel(3, listOf("A10", "B20")),
+        )
+        assertEquals(
+            "Sin buses activos: A10, B20 +2",
+            formatInactiveLiveRoutesLabel(4, listOf("A10", "B20", "C30", "D40")),
+        )
+        assertEquals(null, formatInactiveLiveRoutesLabel(2, emptyList()))
     }
 
     private fun buildNorthboundCorridorFixture(): Triple<TransitStopDirectory, TransitRouteIndex, TransitRoute> {

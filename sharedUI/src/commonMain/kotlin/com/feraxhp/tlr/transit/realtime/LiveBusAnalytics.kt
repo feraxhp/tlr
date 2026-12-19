@@ -28,6 +28,7 @@ private const val BOARDED_STREAK_MIN_SCORE          = 0.55f
 private const val BOARDED_INSTANT_MAX_DISTANCE      = 28.0
 private const val BOARDED_INSTANT_MIN_SCORE         = 0.72f
 private const val BOARDED_MAX_STREAK                = 10
+private const val MIN_APPROACHING_SEGMENT_METERS    = 12.0
 
 /**
  * Soonest active bus approaching the user's boarding station along its route geometry.
@@ -39,6 +40,32 @@ data class UpcomingBoardingArrival(
     val boardingStopName: String,
     val distanceMeters: Double,
     val etaSeconds: Int,
+)
+
+/**
+ * Boarding or transfer station of an active journey leg for which the closest approaching
+ * upstream bus should be connected to the station with a dashed route segment.
+ */
+@Immutable
+data class ApproachingLegTarget(
+    val legIndex: Int,
+    val routeId: String,
+    val stopKey: String,
+    val stopName: String,
+)
+
+/**
+ * Dashed route geometry slice connecting the closest upstream approaching bus on [routeId]
+ * up to the target boarding or transfer station [stopKey].
+ */
+@Immutable
+data class ApproachingRouteSegment(
+    val legIndex: Int,
+    val routeId: String,
+    val vehicleId: String,
+    val stopKey: String,
+    val colorHex: String,
+    val coords: List<Pair<Double, Double>>,
 )
 
 /**
@@ -181,6 +208,72 @@ fun findNextBoardingBus(
     }
 
     return best
+}
+
+/**
+ * Computes dashed route geometry slices from the closest upstream snapped bus up to each
+ * boarding or transfer station in [targets].
+ *
+ * For every leg target, only buses assigned to [ApproachingLegTarget.routeId] that have not
+ * yet passed [ApproachingLegTarget.stopKey] are considered; the closest upstream vehicle
+ * wins, and its route polyline is sliced from the bus's current projected position up to
+ * the station.
+ */
+fun findApproachingRouteSegments(
+    buses: List<LiveBusState>,
+    targets: List<ApproachingLegTarget>,
+    stopAlongPositions: (TransitRoute, String) -> List<Double>,
+    sliceRouteCoords: (TransitRoute, Double, Double) -> List<Pair<Double, Double>>,
+): List<ApproachingRouteSegment> {
+    if (buses.isEmpty() || targets.isEmpty()) return emptyList()
+
+    val segments = ArrayList<ApproachingRouteSegment>(targets.size)
+
+    targets.forEach { target ->
+        if (target.routeId.isBlank() || target.stopKey.isBlank()) return@forEach
+
+        var bestBus: LiveBusState? = null
+        var bestTargetAlong        = Double.POSITIVE_INFINITY
+        var bestRemaining          = Double.POSITIVE_INFINITY
+
+        buses.forEach { bus ->
+            if (!bus.isSnappedToRoute) return@forEach
+            if (bus.route.id != target.routeId) return@forEach
+            if (target.stopKey !in bus.route.stopKeySet) return@forEach
+
+            val stopAlongs = stopAlongPositions(bus.route, target.stopKey)
+            if (stopAlongs.isEmpty()) return@forEach
+
+            val targetAlong = stopAlongs
+                .filter { it > bus.alongRouteMeters + MIN_APPROACHING_SEGMENT_METERS }
+                .minOrNull()
+                ?: return@forEach
+
+            val remaining = targetAlong - bus.alongRouteMeters
+            if (remaining < bestRemaining) {
+                bestRemaining   = remaining
+                bestTargetAlong = targetAlong
+                bestBus         = bus
+            }
+        }
+
+        val chosenBus = bestBus ?: return@forEach
+        val coords    = sliceRouteCoords(chosenBus.route, chosenBus.alongRouteMeters, bestTargetAlong)
+        if (coords.size >= 2) {
+            segments.add(
+                ApproachingRouteSegment(
+                    legIndex = target.legIndex,
+                    routeId = target.routeId,
+                    vehicleId = chosenBus.vehicleId,
+                    stopKey = target.stopKey,
+                    colorHex = chosenBus.route.colorHex,
+                    coords = coords,
+                ),
+            )
+        }
+    }
+
+    return segments
 }
 
 /**
