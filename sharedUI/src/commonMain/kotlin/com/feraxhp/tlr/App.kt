@@ -31,8 +31,15 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Box
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.fadeIn
+import androidx.compose.foundation.background
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.material3.Text
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -56,6 +63,7 @@ import com.feraxhp.tlr.navigation.entries.historyEntry
 import com.feraxhp.tlr.navigation.entries.homeEntry
 import com.feraxhp.tlr.navigation.entries.mapEntry
 import com.feraxhp.tlr.ui.components.NfcCard
+import com.feraxhp.tlr.navigation.lastSettingsPopWasPredictive
 import com.feraxhp.tlr.navigation.Screens.Home
 import com.feraxhp.tlr.navigation.Screens
 import com.feraxhp.tlr.viewModel.LocalReadVM
@@ -90,12 +98,34 @@ fun App(
     val isSettingsFlow  = (currentScreen is Screens.Settings) || (currentScreen == Screens.ThemeSettings)
     val selectedTab     = if (currentScreen == Screens.Map) FloatingNavTab.Map else FloatingNavTab.Home
 
+    var lastNonHomeScreen by remember { mutableStateOf<NavKey?>(null) }
+    var settingsBounceKey by remember { mutableIntStateOf(0) }
+    if (currentScreen != Home) {
+        lastNonHomeScreen = currentScreen
+    }
+    val isSettingsBarTransition = isSettingsFlow ||
+        (lastNonHomeScreen is Screens.Settings) ||
+        (lastNonHomeScreen == Screens.ThemeSettings)
+
+    // Fire the gear button collapse bounce whenever Settings returns cleanly to Home.
+    LaunchedEffect(currentScreen) {
+        if ((currentScreen == Home) &&
+            ((lastNonHomeScreen is Screens.Settings) || (lastNonHomeScreen == Screens.ThemeSettings))
+        ) {
+            settingsBounceKey += 1
+        }
+    }
+
     CompositionLocalProvider(
         LocalThemeSettingsStrings provides SpanishThemeSettingsStrings,
         LocalReadVM provides readVM,
         LocalMapVM provides mapVM,
     ) {
-        Box(modifier = Modifier.fillMaxSize()) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(MaterialTheme.colorScheme.background),
+        ) {
             Navigator(backStack = backStack) {
                 homeEntry()
                 mapEntry()
@@ -106,17 +136,27 @@ fun App(
             }
 
             // Rendered above Navigator so MapScreen rises underneath while the bar fades downward,
-            // and softly fades out in place when the gear button morphs into SettingsScreen.
+            // and softly fades in/out in place as the circular gear button morphs into SettingsScreen.
             AnimatedVisibility(
                 visible = showFloatingBar,
-                enter = slideInVertically(
-                    animationSpec = tween(durationMillis = 340, delayMillis = 60, easing = FastOutSlowInEasing),
-                    initialOffsetY = { it },
-                ) + fadeIn(
-                    animationSpec = tween(durationMillis = 260, delayMillis = 60, easing = FastOutSlowInEasing),
-                ),
-                exit = if (isSettingsFlow) {
-                    fadeOut(animationSpec = tween(durationMillis = 120, easing = FastOutLinearInEasing))
+                enter = if (isSettingsBarTransition) {
+                    fadeIn(
+                        animationSpec = tween(
+                            durationMillis = 150,
+                            delayMillis = if (lastSettingsPopWasPredictive) 40 else 230,
+                            easing = FastOutSlowInEasing,
+                        ),
+                    )
+                } else {
+                    slideInVertically(
+                        animationSpec = tween(durationMillis = 340, delayMillis = 60, easing = FastOutSlowInEasing),
+                        initialOffsetY = { it },
+                    ) + fadeIn(
+                        animationSpec = tween(durationMillis = 260, delayMillis = 60, easing = FastOutSlowInEasing),
+                    )
+                },
+                exit = if (isSettingsBarTransition) {
+                    fadeOut(animationSpec = tween(durationMillis = 90, easing = FastOutLinearInEasing))
                 } else {
                     slideOutVertically(
                         animationSpec = tween(durationMillis = 300, easing = FastOutLinearInEasing),
@@ -127,7 +167,7 @@ fun App(
                 },
                 modifier = Modifier.align(Alignment.BottomCenter),
             ) {
-                val isAnimatingBar = transition.isRunning && !isSettingsFlow
+                val isAnimatingBar = transition.isRunning && !isSettingsBarTransition
                 Box(
                     modifier = if (isAnimatingBar) {
                         Modifier
@@ -149,6 +189,8 @@ fun App(
                 ) {
                     FloatingNavBar(
                         selectedTab = selectedTab,
+                        settingsBounceKey = if (isSettingsBarTransition) settingsBounceKey else 0,
+                        settingsBounceDelayMs = if (lastSettingsPopWasPredictive) 130 else 340,
                         onHomeClick = {},
                         onMapClick = {
                             if (backStack.lastOrNull() != Screens.Map) {

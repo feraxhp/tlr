@@ -4,10 +4,12 @@ import kotlin.math.roundToInt
 
 import androidx.navigationevent.compose.rememberNavigationEventState
 import androidx.navigationevent.compose.NavigationBackHandler
+import androidx.navigationevent.NavigationEventTransitionState
 import androidx.navigationevent.NavigationEventInfo
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.scaleOut
@@ -53,10 +55,13 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.util.lerp as lerpFloat
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.material.icons.Icons
 import androidx.compose.runtime.Composable
@@ -101,19 +106,60 @@ fun SettingDetailOverlay(
     onCheckUpdates: () -> Unit,
     onForceRedownload: () -> Unit,
     modifier: Modifier = Modifier,
+    onDismissProgressChanged: (Float) -> Unit = {},
 ) {
-    val backEventState = rememberNavigationEventState(NavigationEventInfo.None)
+    val backEventState  = rememberNavigationEventState(NavigationEventInfo.None)
+    val gestureProgress = remember { Animatable(0f) }
+
     NavigationBackHandler(
         state = backEventState,
         isBackEnabled = item != null,
         onBackCompleted = onDismiss,
     )
 
+    LaunchedEffect(item) {
+        if (item != null) {
+            gestureProgress.snapTo(0f)
+            onDismissProgressChanged(0f)
+        } else {
+            onDismissProgressChanged(0f)
+        }
+    }
+
+    // Drive smooth card shrink and scrim/blur fade directly from Android Predictive Back.
+    LaunchedEffect(backEventState.transitionState, item) {
+        when (val state = backEventState.transitionState) {
+            is NavigationEventTransitionState.InProgress -> {
+                if (item != null) {
+                    val p = state.latestEvent.progress.coerceIn(0f, 1f)
+                    gestureProgress.snapTo(p)
+                    onDismissProgressChanged(p)
+                }
+            }
+            is NavigationEventTransitionState.Idle -> {
+                if ((item != null) && (gestureProgress.value > 0f)) {
+                    gestureProgress.animateTo(
+                        targetValue = 0f,
+                        animationSpec = spring(
+                            dampingRatio = 0.80f,
+                            stiffness = 480f,
+                        ),
+                    ) {
+                        onDismissProgressChanged(value)
+                    }
+                }
+            }
+        }
+    }
+
     // Retain the last inspected item briefly so the scale/fade exit animation renders cleanly.
     var lastItem by remember { mutableStateOf(item) }
     if (item != null) {
         lastItem = item
     }
+
+    val p          = gestureProgress.value.coerceIn(0f, 1f)
+    val scrimAlpha = (0.36f * (1f - p)).coerceIn(0f, 0.36f)
 
     AnimatedVisibility(
         visible = item != null,
@@ -135,7 +181,7 @@ fun SettingDetailOverlay(
             contentAlignment = Alignment.Center,
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.36f))
+                .background(Color.Black.copy(alpha = scrimAlpha))
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
@@ -161,44 +207,53 @@ fun SettingDetailOverlay(
                     animationSpec = tween(durationMillis = 130, easing = FastOutSlowInEasing),
                 ) + fadeOut(animationSpec = tween(durationMillis = 120)),
             ) {
-                SettingDetailCard(
-                    item = active,
-                    mapSettings = mapSettings,
-                    realtimeConfig = realtimeConfig,
-                    cacheSummary = cacheSummary,
-                    syncState = syncState,
-                    draftUrl = draftUrl,
-                    draftFiltering = draftFiltering,
-                    onDraftUrlChange = { draftUrl = it },
-                    onDraftFilteringChange = { draftFiltering = it },
-                    onDismiss = onDismiss,
-                    onUpdateMapSettings = onUpdateMapSettings,
-                    onResetMapSettings = {
-                        onResetMapSettings()
-                        onDismiss()
+                Box(
+                    modifier = Modifier.graphicsLayer {
+                        val scale = lerpFloat(1f, 0.87f, p)
+                        scaleX = scale
+                        scaleY = scale
+                        alpha  = lerpFloat(1f, 0.72f, p)
                     },
-                    onSetDataSaverMode = onSetDataSaverMode,
-                    onSetHeadGuard = onSetHeadGuard,
-                    onSaveCustomServer = {
-                        val cleaned = draftUrl.trim().trimEnd('/').takeIf { it.isNotEmpty() }
-                        onSaveCustomServer(cleaned, draftFiltering)
-                        onDismiss()
-                    },
-                    onResetOfficialServer = {
-                        draftUrl = ""
-                        draftFiltering = false
-                        onResetOfficialServer()
-                        onDismiss()
-                    },
-                    onCheckUpdates = {
-                        onCheckUpdates()
-                        onDismiss()
-                    },
-                    onForceRedownload = {
-                        onForceRedownload()
-                        onDismiss()
-                    },
-                )
+                ) {
+                    SettingDetailCard(
+                        item = active,
+                        mapSettings = mapSettings,
+                        realtimeConfig = realtimeConfig,
+                        cacheSummary = cacheSummary,
+                        syncState = syncState,
+                        draftUrl = draftUrl,
+                        draftFiltering = draftFiltering,
+                        onDraftUrlChange = { draftUrl = it },
+                        onDraftFilteringChange = { draftFiltering = it },
+                        onDismiss = onDismiss,
+                        onUpdateMapSettings = onUpdateMapSettings,
+                        onResetMapSettings = {
+                            onResetMapSettings()
+                            onDismiss()
+                        },
+                        onSetDataSaverMode = onSetDataSaverMode,
+                        onSetHeadGuard = onSetHeadGuard,
+                        onSaveCustomServer = {
+                            val cleaned = draftUrl.trim().trimEnd('/').takeIf { it.isNotEmpty() }
+                            onSaveCustomServer(cleaned, draftFiltering)
+                            onDismiss()
+                        },
+                        onResetOfficialServer = {
+                            draftUrl = ""
+                            draftFiltering = false
+                            onResetOfficialServer()
+                            onDismiss()
+                        },
+                        onCheckUpdates = {
+                            onCheckUpdates()
+                            onDismiss()
+                        },
+                        onForceRedownload = {
+                            onForceRedownload()
+                            onDismiss()
+                        },
+                    )
+                }
             }
         }
     }

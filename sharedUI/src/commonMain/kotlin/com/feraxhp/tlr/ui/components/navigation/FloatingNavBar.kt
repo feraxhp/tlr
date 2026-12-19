@@ -1,13 +1,19 @@
 package com.feraxhp.tlr.ui.components.navigation
 
+import kotlin.time.Duration.Companion.milliseconds
+import kotlinx.coroutines.delay
+
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -38,6 +44,7 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.Composable
 import androidx.compose.material3.Surface
@@ -77,6 +84,8 @@ fun FloatingNavBar(
     onHomeClick: () -> Unit,
     onMapClick: () -> Unit,
     modifier: Modifier = Modifier,
+    settingsBounceKey: Int = 0,
+    settingsBounceDelayMs: Int = 340,
     onSettingsClick: (originCenter: Offset, originSizePx: Float) -> Unit = { _, _ -> },
 ) {
     val colorScheme    = MaterialTheme.colorScheme
@@ -85,9 +94,32 @@ fun FloatingNavBar(
     val borderStroke   = BorderStroke(0.75.dp, colorScheme.outlineVariant.copy(alpha = 0.35f))
 
     val settingsInteraction = remember { MutableInteractionSource() }
-    val settingsPressed by settingsInteraction.collectIsPressedAsState()
-    var settingsCenter  by remember { mutableStateOf(Offset.Zero) }
-    var settingsSizePx  by remember { mutableFloatStateOf(0f) }
+    val settingsPressed     by settingsInteraction.collectIsPressedAsState()
+    var settingsCenter      by remember { mutableStateOf(Offset.Zero) }
+    var settingsSizePx      by remember { mutableFloatStateOf(0f) }
+    val collapseBounceScale = remember { Animatable(1f) }
+
+    // Mirrors the MapTopAppBar search collapse spring so returning from Settings feels like
+    // the screen physically dropped and bounced back into the circular gear button.
+    LaunchedEffect(settingsBounceKey) {
+        if (settingsBounceKey > 0) {
+            collapseBounceScale.snapTo(1f)
+            if (settingsBounceDelayMs > 0) {
+                delay(settingsBounceDelayMs.milliseconds)
+            }
+            collapseBounceScale.animateTo(
+                targetValue = 0.85f,
+                animationSpec = tween(durationMillis = 65, easing = FastOutSlowInEasing),
+            )
+            collapseBounceScale.animateTo(
+                targetValue = 1f,
+                animationSpec = spring(
+                    dampingRatio = 0.40f,
+                    stiffness = 620f,
+                ),
+            )
+        }
+    }
 
     val settingsScale by animateFloatAsState(
         targetValue = if (settingsPressed) 0.92f else 1f,
@@ -97,6 +129,7 @@ fun FloatingNavBar(
         ),
         label = "settingsButtonScale",
     )
+    val combinedSettingsScale = settingsScale * collapseBounceScale.value
 
     Row(
         modifier = modifier
@@ -156,8 +189,8 @@ fun FloatingNavBar(
                     settingsSizePx = bounds.width
                 }
                 .graphicsLayer {
-                    scaleX = settingsScale
-                    scaleY = settingsScale
+                    scaleX = combinedSettingsScale
+                    scaleY = combinedSettingsScale
                 },
             shape = CircleShape,
             color = containerColor,

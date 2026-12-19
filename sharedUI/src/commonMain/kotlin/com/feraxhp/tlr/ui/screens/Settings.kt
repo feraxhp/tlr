@@ -65,6 +65,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.material.icons.Icons
 import androidx.compose.runtime.Composable
@@ -120,12 +121,23 @@ fun SettingsScreen(
     val cacheSummary   by mapVM.transitCacheSummary.collectAsStateWithLifecycle()
     val syncState      by mapVM.syncState.collectAsStateWithLifecycle()
 
-    var inspectedItem    by remember { mutableStateOf<SettingDetailItem?>(null) }
-    var showCreditsSheet by remember { mutableStateOf(false) }
+    var inspectedItem          by remember { mutableStateOf<SettingDetailItem?>(null) }
+    var showCreditsSheet       by remember { mutableStateOf(false) }
+    var detailDismissProgress  by remember { mutableFloatStateOf(0f) }
+    var creditsDismissProgress by remember { mutableFloatStateOf(0f) }
 
+    val isGestureEasingBlur = (detailDismissProgress > 0.001f) || (creditsDismissProgress > 0.001f)
+    val targetBlur = when {
+        inspectedItem != null -> 14.dp * (1f - detailDismissProgress).coerceIn(0f, 1f)
+        showCreditsSheet      -> 7.dp * (1f - creditsDismissProgress).coerceIn(0f, 1f)
+        else                  -> 0.dp
+    }
     val overlayBlur by animateDpAsState(
-        targetValue = if (inspectedItem != null) 14.dp else 0.dp,
-        animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
+        targetValue = targetBlur,
+        animationSpec = tween(
+            durationMillis = if (isGestureEasingBlur) 32 else 200,
+            easing = FastOutSlowInEasing,
+        ),
         label = "settings_detail_blur",
     )
 
@@ -401,12 +413,13 @@ fun SettingsScreen(
             onResetOfficialServer = mapVM::resetRealtimeServerToOfficial,
             onCheckUpdates = mapVM::checkTransitUpdates,
             onForceRedownload = mapVM::forceRefresh,
+            onDismissProgressChanged = { detailDismissProgress = it },
         )
-    }
 
-    if (showCreditsSheet) {
         CreditsBottomSheet(
+            visible = showCreditsSheet,
             onDismissRequest = { showCreditsSheet = false },
+            onDismissProgressChanged = { creditsDismissProgress = it },
         )
     }
 }
