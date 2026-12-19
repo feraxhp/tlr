@@ -438,6 +438,9 @@ class LiveBusTrackerTest {
             routeIndex = index,
         )
         assertEquals(listOf("H15"), multiState.inactiveRouteShortNames)
+        assertEquals(1, multiState.inactiveRoutes.size)
+        assertEquals(routeH15.id, multiState.inactiveRoutes.first().routeId)
+        assertEquals(routeH15.colorHex, multiState.inactiveRoutes.first().colorHex)
         assertEquals(
             "Sin buses activos: H15",
             formatInactiveLiveRoutesLabel(

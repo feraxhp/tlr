@@ -1115,6 +1115,45 @@ class MapVM(
         }
     }
 
+    /**
+     * Hides tracked routes that currently have no active live buses while preserving
+     * any remaining active routes on the map.
+     */
+    fun hideInactiveRoutes(routeIds: Set<String>) {
+        if (routeIds.isEmpty()) return
+        val currentState = selectionState.value
+        _selectionInput.update { current ->
+            when {
+                (current.inspectedRouteId != null) && (current.inspectedRouteId in routeIds) -> {
+                    current.copy(inspectedRouteId = null)
+                }
+                current.activeJourneyId != null -> {
+                    _activeFavoriteJourneyId.value = null
+                    current.copy(
+                        activeJourneyId = null,
+                        activeJourneyLegRoutes = emptyMap(),
+                        savedJourneyLegs = emptyList(),
+                    )
+                }
+                current.showAllSingleStopRoutes && (currentState.selectedStops.size == 1) -> {
+                    val remainingActiveIds = currentState.singleStopRoutes
+                        .asSequence()
+                        .map { it.id }
+                        .filterNot { it in routeIds }
+                        .toSet()
+                    current.copy(
+                        showAllSingleStopRoutes = false,
+                        pinnedRouteIds = remainingActiveIds,
+                    )
+                }
+                current.pinnedRouteIds.isNotEmpty() -> {
+                    current.copy(pinnedRouteIds = current.pinnedRouteIds - routeIds)
+                }
+                else -> current
+            }
+        }
+    }
+
     fun clearSelection() {
         _activeFavoriteJourneyId.value = null
         _recalculatingFavoriteId.value = null

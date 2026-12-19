@@ -795,6 +795,7 @@ fun MapScreen(
             InactiveLiveRoutesPill(
                 feedState = liveBusState,
                 isOnline = isOnline,
+                onHideInactiveRoutes = mapVM::hideInactiveRoutes,
             )
 
             val activeFollowedBus = liveBusState.followedBus

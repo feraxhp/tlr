@@ -79,6 +79,16 @@ data class LiveBusState(
 )
 
 /**
+ * Tracked route that currently has zero active live buses in the latest GTFS-Realtime feed.
+ */
+@Immutable
+data class InactiveLiveRoute(
+    val routeId: String,
+    val shortName: String,
+    val colorHex: String,
+)
+
+/**
  * Aggregate live tracking UI state exposed to the map overlay, freshness pill, and bus detail card.
  */
 @Immutable
@@ -94,7 +104,7 @@ data class LiveBusFeedState(
     val ageSeconds: Long?                                 = null,
     val freshness: LiveFeedFreshness                      = LiveFeedFreshness.IDLE,
     val buses: List<LiveBusState>                            = emptyList(),
-    val inactiveRouteShortNames: List<String>                = emptyList(),
+    val inactiveRoutes: List<InactiveLiveRoute>              = emptyList(),
     val predictionEnabled: Boolean                           = false,
     val selectedVehicleId: String?                           = null,
     val followedVehicleId: String?                           = null,
@@ -103,6 +113,9 @@ data class LiveBusFeedState(
     val detectedBoardedBus: DetectedBoardedBus?              = null,
     val isCustomServer: Boolean                              = false,
 ) {
+    val inactiveRouteShortNames: List<String>
+        get() = inactiveRoutes.map { it.shortName }
+
     val selectedBus: LiveBusState?
         get() = selectedVehicleId?.let { id -> buses.firstOrNull { it.vehicleId == id } }
 
@@ -370,17 +383,29 @@ class LiveBusTracker {
         } else {
             emptyList()
         }
-        val inactiveRouteShortNames = if ((officialTs != null) && !isLoading && (errorMessage == null)) {
+        val inactiveRoutes = if ((officialTs != null) && !isLoading && (errorMessage == null)) {
             val routesWithBuses = projectedBuses.mapTo(HashSet()) { it.route.id }
             activeRouteIds
                 .asSequence()
                 .filter { it !in routesWithBuses }
                 .mapNotNull { id ->
-                    routeIndex.routeById[id]?.shortName?.takeIf { it.isNotBlank() }
-                        ?: id.takeIf { routeIndex.routes.isEmpty() }
+                    val route = routeIndex.routeById[id]
+                    when {
+                        route != null && route.shortName.isNotBlank() -> InactiveLiveRoute(
+                            routeId = route.id,
+                            shortName = route.shortName,
+                            colorHex = route.colorHex,
+                        )
+                        routeIndex.routes.isEmpty() -> InactiveLiveRoute(
+                            routeId = id,
+                            shortName = id,
+                            colorHex = "",
+                        )
+                        else -> null
+                    }
                 }
-                .distinct()
-                .sorted()
+                .distinctBy { it.routeId }
+                .sortedBy { it.shortName }
                 .toList()
         } else {
             emptyList()
@@ -398,7 +423,7 @@ class LiveBusTracker {
             ageSeconds = ageSeconds,
             freshness = freshness,
             buses = projectedBuses,
-            inactiveRouteShortNames = inactiveRouteShortNames,
+            inactiveRoutes = inactiveRoutes,
             predictionEnabled = predictionEnabled,
             selectedVehicleId = validSelectedId,
             followedVehicleId = validFollowedId,

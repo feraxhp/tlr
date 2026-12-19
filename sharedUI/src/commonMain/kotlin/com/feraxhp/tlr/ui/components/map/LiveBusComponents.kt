@@ -8,6 +8,7 @@ import kotlin.time.Clock
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.RepeatMode
@@ -23,18 +24,22 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.clickable
@@ -45,6 +50,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.CenterFocusStrong
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.DirectionsBus
+import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -56,6 +62,7 @@ import androidx.compose.material.icons.rounded.Route
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -68,8 +75,12 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.material.icons.Icons
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.clip
@@ -77,6 +88,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 
 import com.feraxhp.tlr.transit.realtime.LiveFeedFreshness
+import com.feraxhp.tlr.transit.realtime.InactiveLiveRoute
 import com.feraxhp.tlr.transit.realtime.LiveBusFeedState
 import com.feraxhp.tlr.transit.realtime.LiveBusState
 import com.feraxhp.tlr.map.style.TransitZoneColors
@@ -201,8 +213,16 @@ fun LiveFeedFreshnessPill(
                     fontWeight = FontWeight.SemiBold,
                     color = accentColor,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(end = 2.dp),
+                    softWrap = false,
+                    modifier = Modifier
+                        .weight(1f, fill = false)
+                        .padding(end = 2.dp)
+                        .basicMarquee(
+                            iterations = Int.MAX_VALUE,
+                            repeatDelayMillis = 1_500,
+                            initialDelayMillis = 900,
+                            velocity = 36.dp,
+                        ),
                 )
 
                 // Pause / Resume continuous polling toggle.
@@ -295,20 +315,27 @@ internal fun formatInactiveLiveRoutesLabel(
 }
 
 /**
- * Compact status pill placed directly beneath [LiveFeedFreshnessPill] whenever one or more
+ * Expandable status pill placed directly beneath [LiveFeedFreshnessPill] whenever one or more
  * tracked routes report zero active buses in the latest GTFS-Realtime snapshot.
+ *
+ * Tapping the pill expands it to reveal every inactive route along with a quick action to
+ * hide those routes from the map.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun InactiveLiveRoutesPill(
     feedState: LiveBusFeedState,
     modifier: Modifier = Modifier,
     isOnline: Boolean = true,
+    onHideInactiveRoutes: ((Set<String>) -> Unit)? = null,
 ) {
-    val colorScheme = MaterialTheme.colorScheme
-    val label       = remember(feedState.trackedRouteIds.size, feedState.inactiveRouteShortNames) {
+    val colorScheme    = MaterialTheme.colorScheme
+    val haptic         = LocalHapticFeedback.current
+    val inactiveRoutes = feedState.inactiveRoutes
+    val label          = remember(feedState.trackedRouteIds.size, inactiveRoutes) {
         formatInactiveLiveRoutesLabel(
             trackedRouteCount = feedState.trackedRouteIds.size,
-            inactiveRouteShortNames = feedState.inactiveRouteShortNames,
+            inactiveRouteShortNames = inactiveRoutes.map { it.shortName },
         )
     }
     val visible = feedState.isTrackingActive &&
@@ -316,6 +343,20 @@ fun InactiveLiveRoutesPill(
         (feedState.errorMessage == null) &&
         !feedState.isLoading &&
         (label != null)
+
+    var isExpanded by remember { mutableStateOf(false) }
+
+    LaunchedEffect(visible, inactiveRoutes.isEmpty()) {
+        if (!visible || inactiveRoutes.isEmpty()) {
+            isExpanded = false
+        }
+    }
+
+    val chevronRotation by animateFloatAsState(
+        targetValue = if (isExpanded) 180f else 0f,
+        animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
+        label = "inactive_routes_chevron_rotation",
+    )
 
     AnimatedVisibility(
         visible = visible,
@@ -330,40 +371,177 @@ fun InactiveLiveRoutesPill(
         modifier = modifier,
     ) {
         Surface(
-            shape = CircleShape,
+            shape = RoundedCornerShape(18.dp),
             color = colorScheme.surfaceContainerHigh,
             contentColor = colorScheme.onSurfaceVariant,
             shadowElevation = 3.dp,
             tonalElevation = 2.dp,
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                modifier = Modifier
-                    .animateContentSize(
-                        animationSpec = spring(
-                            dampingRatio = Spring.DampingRatioNoBouncy,
-                            stiffness = Spring.StiffnessMediumLow,
-                        ),
-                    )
-                    .padding(horizontal = 12.dp, vertical = 6.dp),
+            Column(
+                modifier = Modifier.animateContentSize(
+                    animationSpec = spring(
+                        dampingRatio = Spring.DampingRatioNoBouncy,
+                        stiffness = Spring.StiffnessMediumLow,
+                    ),
+                ),
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.Info,
-                    contentDescription = null,
-                    tint = colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(14.dp),
-                )
-                Text(
-                    text = label.orEmpty(),
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.Medium,
-                    color = colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier
+                        .clickable {
+                            haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
+                            isExpanded = !isExpanded
+                        }
+                        .padding(start = 12.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Info,
+                        contentDescription = null,
+                        tint = colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(14.dp),
+                    )
+                    Text(
+                        text = if (isExpanded) {
+                            "Sin buses activos (${inactiveRoutes.size})"
+                        } else {
+                            label.orEmpty()
+                        },
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Medium,
+                        color = colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier
+                            .weight(1f, fill = isExpanded)
+                            .basicMarquee(
+                                iterations = Int.MAX_VALUE,
+                                repeatDelayMillis = 1_500,
+                                initialDelayMillis = 900,
+                                velocity = 36.dp,
+                            ),
+                    )
+                    Icon(
+                        imageVector = Icons.Rounded.KeyboardArrowDown,
+                        contentDescription = if (isExpanded) {
+                            "Contraer rutas sin buses activos"
+                        } else {
+                            "Ver todas las rutas sin buses activos"
+                        },
+                        tint = colorScheme.onSurfaceVariant,
+                        modifier = Modifier
+                            .size(16.dp)
+                            .graphicsLayer { rotationZ = chevronRotation },
+                    )
+                }
+
+                AnimatedVisibility(
+                    visible = isExpanded && inactiveRoutes.isNotEmpty(),
+                    enter = expandVertically(
+                        animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
+                    ) + fadeIn(animationSpec = tween(durationMillis = 160)),
+                    exit = shrinkVertically(
+                        animationSpec = tween(durationMillis = 160, easing = FastOutSlowInEasing),
+                    ) + fadeOut(animationSpec = tween(durationMillis = 120)),
+                ) {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 10.dp, end = 10.dp, bottom = 10.dp),
+                    ) {
+                        HorizontalDivider(color = colorScheme.outlineVariant.copy(alpha = 0.45f))
+
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 152.dp)
+                                .verticalScroll(rememberScrollState()),
+                        ) {
+                            inactiveRoutes.forEach { route ->
+                                InactiveRouteChip(route = route)
+                            }
+                        }
+
+                        if (onHideInactiveRoutes != null) {
+                            val hideLabel = if (inactiveRoutes.size == 1) {
+                                "Ocultar ruta"
+                            } else {
+                                "Ocultar rutas"
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = colorScheme.surfaceContainerHighest,
+                                contentColor = colorScheme.onSurface,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable {
+                                        haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
+                                        isExpanded = false
+                                        onHideInactiveRoutes(
+                                            inactiveRoutes.mapTo(LinkedHashSet()) { it.routeId },
+                                        )
+                                    },
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.Center,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.VisibilityOff,
+                                        contentDescription = null,
+                                        tint = colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(15.dp),
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = hideLabel,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = colorScheme.onSurface,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
+    }
+}
+
+@Composable
+private fun InactiveRouteChip(route: InactiveLiveRoute) {
+    val colorScheme = MaterialTheme.colorScheme
+    val badgeColor  = if (route.colorHex.isNotBlank()) {
+        TransitZoneColors.parseHexColor(route.colorHex, colorScheme.surfaceContainerHighest)
+    } else {
+        colorScheme.surfaceContainerHighest
+    }
+    val textColor = if (route.colorHex.isNotBlank()) {
+        TransitZoneColors.contrastingInk(badgeColor)
+    } else {
+        colorScheme.onSurface
+    }
+
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+            .clip(RoundedCornerShape(8.dp))
+            .background(badgeColor)
+            .padding(horizontal = 8.dp, vertical = 4.dp),
+    ) {
+        Text(
+            text = route.shortName,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.Bold,
+            color = textColor,
+            maxLines = 1,
+        )
     }
 }
 
