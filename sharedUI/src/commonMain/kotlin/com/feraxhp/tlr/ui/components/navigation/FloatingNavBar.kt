@@ -1,9 +1,15 @@
 package com.feraxhp.tlr.ui.components.navigation
 
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.material.icons.outlined.Home
@@ -13,6 +19,7 @@ import androidx.compose.material.icons.rounded.Map
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
@@ -56,7 +63,7 @@ enum class FloatingNavTab { Home, Map }
  * Floating pill navigation bar paired with a detached circular settings action.
  *
  * Uses Material Design 3 surface containers so the bar adapts automatically to dynamic
- * light and dark themes.
+ * light and dark themes, with subtle press spring bounce and tactile haptic feedback.
  */
 @Composable
 fun FloatingNavBar(
@@ -66,9 +73,21 @@ fun FloatingNavBar(
     modifier: Modifier = Modifier,
     onSettingsClick: () -> Unit = {},
 ) {
-    val colorScheme = MaterialTheme.colorScheme
+    val colorScheme    = MaterialTheme.colorScheme
+    val haptic         = LocalHapticFeedback.current
     val containerColor = colorScheme.surfaceContainerHigh.copy(alpha = 0.94f)
-    val borderStroke = BorderStroke(0.75.dp, colorScheme.outlineVariant.copy(alpha = 0.35f))
+    val borderStroke   = BorderStroke(0.75.dp, colorScheme.outlineVariant.copy(alpha = 0.35f))
+
+    val settingsInteraction = remember { MutableInteractionSource() }
+    val settingsPressed by settingsInteraction.collectIsPressedAsState()
+    val settingsScale by animateFloatAsState(
+        targetValue = if (settingsPressed) 0.92f else 1f,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessMediumLow,
+        ),
+        label = "settingsButtonScale",
+    )
 
     Row(
         modifier = modifier
@@ -95,7 +114,10 @@ fun FloatingNavBar(
                     selectedIcon = Icons.Rounded.Home,
                     unselectedIcon = Icons.Outlined.Home,
                     selected = selectedTab == FloatingNavTab.Home,
-                    onClick = onHomeClick,
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
+                        onHomeClick()
+                    },
                 )
 
                 FloatingPillTabItem(
@@ -103,14 +125,26 @@ fun FloatingNavBar(
                     selectedIcon = Icons.Rounded.Map,
                     unselectedIcon = Icons.Outlined.Map,
                     selected = selectedTab == FloatingNavTab.Map,
-                    onClick = onMapClick,
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
+                        onMapClick()
+                    },
                 )
             }
         }
 
         Surface(
-            onClick = onSettingsClick,
-            modifier = Modifier.size(BarHeight),
+            onClick = {
+                haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
+                onSettingsClick()
+            },
+            interactionSource = settingsInteraction,
+            modifier = Modifier
+                .size(BarHeight)
+                .graphicsLayer {
+                    scaleX = settingsScale
+                    scaleY = settingsScale
+                },
             shape = CircleShape,
             color = containerColor,
             tonalElevation = TonalElevation,
@@ -137,9 +171,18 @@ private fun FloatingPillTabItem(
     selected: Boolean,
     onClick: () -> Unit,
 ) {
-    val colorScheme = MaterialTheme.colorScheme
+    val colorScheme       = MaterialTheme.colorScheme
     val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
 
+    val itemScale by animateFloatAsState(
+        targetValue = if (isPressed) 0.93f else 1f,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessMediumLow,
+        ),
+        label = "tabItemScale",
+    )
     val capsuleColor by animateColorAsState(
         targetValue = if (selected) colorScheme.secondaryContainer.copy(alpha = 0.72f) else Color.Transparent,
         label = "tabCapsuleColor",
@@ -153,6 +196,10 @@ private fun FloatingPillTabItem(
         modifier = Modifier
             .height(BarHeight - (PillInnerInset * 2))
             .widthIn(min = TabMinWidth)
+            .graphicsLayer {
+                scaleX = itemScale
+                scaleY = itemScale
+            }
             .clip(CircleShape)
             .background(capsuleColor)
             .clickable(

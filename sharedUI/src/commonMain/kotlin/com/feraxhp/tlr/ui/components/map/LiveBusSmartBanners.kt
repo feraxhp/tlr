@@ -24,6 +24,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.material.icons.Icons
@@ -50,6 +52,7 @@ fun FollowingBusPill(
     modifier: Modifier = Modifier,
 ) {
     val colorScheme = MaterialTheme.colorScheme
+    val haptic      = LocalHapticFeedback.current
     val label       = if (bus.label.isNotBlank()) {
         "Siguiendo ${bus.route.shortName} · ${bus.label}"
     } else {
@@ -73,7 +76,10 @@ fun FollowingBusPill(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 modifier = Modifier
                     .clip(CircleShape)
-                    .clickable(onClick = onOpenBusDetail)
+                    .clickable {
+                        haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
+                        onOpenBusDetail()
+                    }
                     .padding(vertical = 2.dp),
             ) {
                 Icon(
@@ -95,7 +101,10 @@ fun FollowingBusPill(
                 color = colorScheme.primary.copy(alpha = 0.16f),
                 modifier = Modifier
                     .clip(CircleShape)
-                    .clickable(onClick = onStopFollowing),
+                    .clickable {
+                        haptic.performHapticFeedback(HapticFeedbackType.ToggleOff)
+                        onStopFollowing()
+                    },
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -130,6 +139,7 @@ fun BoardedBusSuggestionPill(
     modifier: Modifier = Modifier,
 ) {
     val colorScheme = MaterialTheme.colorScheme
+    val haptic      = LocalHapticFeedback.current
     val bus         = detected.bus
     val title       = if (bus.label.isNotBlank()) {
         "¿Vas en el ${bus.route.shortName} (${bus.label})?"
@@ -172,7 +182,10 @@ fun BoardedBusSuggestionPill(
                 contentColor = colorScheme.onPrimary,
                 modifier = Modifier
                     .clip(CircleShape)
-                    .clickable(onClick = onFollow),
+                    .clickable {
+                        haptic.performHapticFeedback(HapticFeedbackType.Confirm)
+                        onFollow()
+                    },
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -199,7 +212,10 @@ fun BoardedBusSuggestionPill(
                 modifier = Modifier
                     .size(24.dp)
                     .clip(CircleShape)
-                    .clickable(onClick = onDismiss)
+                    .clickable {
+                        haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
+                        onDismiss()
+                    }
                     .padding(4.dp),
             )
         }
@@ -218,6 +234,7 @@ internal fun UpcomingBoardingBusCard(
     modifier: Modifier = Modifier,
 ) {
     val colorScheme = MaterialTheme.colorScheme
+    val haptic      = LocalHapticFeedback.current
     val bus         = arrival.bus
     val etaLine     = if (arrival.etaSeconds <= 0) {
         "Llegando ahora · ${formatExactMeters(arrival.distanceMeters)}"
@@ -232,7 +249,10 @@ internal fun UpcomingBoardingBusCard(
         modifier = modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(16.dp))
-            .clickable { onClick(bus) },
+            .clickable {
+                haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
+                onClick(bus)
+            },
     ) {
         Column(
             verticalArrangement = Arrangement.spacedBy(6.dp),

@@ -26,6 +26,8 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.font.FontWeight
@@ -132,6 +134,7 @@ private fun PointEndpointSection(
     onRadiusChange: (Int) -> Unit,
 ) {
     val colorScheme = MaterialTheme.colorScheme
+    val haptic      = LocalHapticFeedback.current
     val minF        = MIN_POINT_RADIUS_METERS.toFloat()
     val maxF        = MAX_POINT_RADIUS_METERS.toFloat()
     val stepF       = POINT_RADIUS_STEP_METERS.toFloat()
@@ -180,7 +183,10 @@ private fun PointEndpointSection(
 
             if (isAssigned) {
                 IconButton(
-                    onClick = onClear,
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
+                        onClear()
+                    },
                     modifier = Modifier.size(30.dp),
                 ) {
                     Icon(
@@ -204,7 +210,10 @@ private fun PointEndpointSection(
                     label = "Mi ubicación",
                     selected = isMyLocationActive,
                     accentColor = accentColor,
-                    onClick = onUseMyLocation,
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
+                        onUseMyLocation()
+                    },
                 )
             }
 
@@ -217,7 +226,10 @@ private fun PointEndpointSection(
                 },
                 selected = isPickingThisRole,
                 accentColor = accentColor,
-                onClick = onPickOnMap,
+                onClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
+                    onPickOnMap()
+                },
             )
         }
 
@@ -259,6 +271,7 @@ private fun PointEndpointSection(
                 val snapped = ((raw / stepF).roundToInt() * POINT_RADIUS_STEP_METERS)
                     .coerceIn(MIN_POINT_RADIUS_METERS, MAX_POINT_RADIUS_METERS)
                 if (snapped != radiusMeters) {
+                    haptic.performHapticFeedback(HapticFeedbackType.SegmentFrequentTick)
                     onRadiusChange(snapped)
                 }
             },

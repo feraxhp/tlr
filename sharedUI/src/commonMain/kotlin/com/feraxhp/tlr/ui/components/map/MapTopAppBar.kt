@@ -1,8 +1,12 @@
 package com.feraxhp.tlr.ui.components.map
 
+import kotlin.time.Duration.Companion.milliseconds
+import kotlinx.coroutines.delay
+
 import androidx.navigationevent.compose.rememberNavigationEventState
 import androidx.navigationevent.compose.NavigationBackHandler
 import androidx.navigationevent.NavigationEventInfo
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.Arrangement
@@ -18,6 +22,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.items
@@ -34,14 +39,25 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.togetherWith
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.scaleIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.fadeIn
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.text.input.ImeAction
@@ -49,10 +65,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.material.icons.Icons
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.Modifier
@@ -67,6 +87,7 @@ import com.feraxhp.tlr.transit.TransitRoute
 
 
 private val TopPillHeight      = 48.dp
+private val TopPillGap         = 10.dp
 private val TopShadowElevation = 6.dp
 private val TopTonalElevation  = 3.dp
 
@@ -93,6 +114,7 @@ fun MapTopAppBar(
     modifier: Modifier = Modifier,
 ) {
     val colorScheme    = MaterialTheme.colorScheme
+    val haptic         = LocalHapticFeedback.current
     val containerColor = colorScheme.surfaceContainerHigh.copy(alpha = 0.92f)
     val borderStroke   = BorderStroke(0.75.dp, colorScheme.outlineVariant.copy(alpha = 0.42f))
     val backEventState = rememberNavigationEventState(NavigationEventInfo.None)
@@ -108,32 +130,30 @@ fun MapTopAppBar(
         verticalArrangement = Arrangement.spacedBy(8.dp),
         modifier = modifier.fillMaxWidth(),
     ) {
-        AnimatedContent(
-            targetState = isSearchActive,
-            transitionSpec = {
-                fadeIn(animationSpec = tween(160)) togetherWith fadeOut(animationSpec = tween(120))
+        MorphingTopBarRow(
+            title = title,
+            isSearchActive = isSearchActive,
+            query = searchQuery,
+            containerColor = containerColor,
+            borderStroke = borderStroke,
+            onBackClick = {
+                haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
+                onBackClick()
             },
-            label = "map_top_bar_mode",
-            modifier = Modifier.fillMaxWidth(),
-        ) { searching ->
-            if (searching) {
-                SearchTopBarRow(
-                    query = searchQuery,
-                    containerColor = containerColor,
-                    borderStroke = borderStroke,
-                    onQueryChange = onSearchQueryChange,
-                    onCloseSearch = onCloseSearch,
-                )
-            } else {
-                DefaultTopBarRow(
-                    title = title,
-                    containerColor = containerColor,
-                    borderStroke = borderStroke,
-                    onBackClick = onBackClick,
-                    onOpenSearch = onOpenSearch,
-                )
-            }
-        }
+            onOpenSearch = {
+                haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
+                onOpenSearch()
+            },
+            onCloseSearch = {
+                haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
+                onCloseSearch()
+            },
+            onQueryChange = onSearchQueryChange,
+            onClearQuery = {
+                haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
+                onSearchQueryChange("")
+            },
+        )
 
         AnimatedVisibility(
             visible = showDropdown,
@@ -147,6 +167,7 @@ fun MapTopAppBar(
                     containerColor = colorScheme.surfaceContainerHigh.copy(alpha = 0.96f),
                     borderStroke = borderStroke,
                     onSelectStop = { stopKey ->
+                        haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
                         onSelectStop(stopKey)
                         onCloseSearch()
                     },
@@ -157,10 +178,12 @@ fun MapTopAppBar(
                     containerColor = colorScheme.surfaceContainerHigh.copy(alpha = 0.96f),
                     borderStroke = borderStroke,
                     onSelectStop = { stopKey ->
+                        haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
                         onSelectStop(stopKey)
                         onCloseSearch()
                     },
                     onSelectRoute = { routeId ->
+                        haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
                         onSelectRoute(routeId)
                         onCloseSearch()
                     },
@@ -171,109 +194,89 @@ fun MapTopAppBar(
 }
 
 @Composable
-private fun DefaultTopBarRow(
+private fun MorphingTopBarRow(
     title: String,
-    containerColor: androidx.compose.ui.graphics.Color,
+    isSearchActive: Boolean,
+    query: String,
+    containerColor: Color,
     borderStroke: BorderStroke,
     onBackClick: () -> Unit,
     onOpenSearch: () -> Unit,
-) {
-    val colorScheme = MaterialTheme.colorScheme
-
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Surface(
-            onClick = onBackClick,
-            modifier = Modifier.size(TopPillHeight),
-            shape = CircleShape,
-            color = containerColor,
-            tonalElevation = TopTonalElevation,
-            shadowElevation = TopShadowElevation,
-            border = borderStroke,
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
-                    contentDescription = "Volver",
-                    tint = colorScheme.primary,
-                    modifier = Modifier.size(28.dp),
-                )
-            }
-        }
-
-        Surface(
-            shape = CircleShape,
-            color = containerColor,
-            tonalElevation = TopTonalElevation,
-            shadowElevation = TopShadowElevation,
-            border = borderStroke,
-            modifier = Modifier
-                .padding(horizontal = 12.dp)
-                .height(TopPillHeight)
-                .weight(1f, fill = false),
-        ) {
-            Box(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier.padding(horizontal = 24.dp),
-            ) {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-        }
-
-        Surface(
-            onClick = onOpenSearch,
-            modifier = Modifier.size(TopPillHeight),
-            shape = CircleShape,
-            color = containerColor,
-            tonalElevation = TopTonalElevation,
-            shadowElevation = TopShadowElevation,
-            border = borderStroke,
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                Icon(
-                    imageVector = Icons.Rounded.Search,
-                    contentDescription = "Buscar estación o ruta",
-                    tint = colorScheme.primary,
-                    modifier = Modifier.size(22.dp),
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun SearchTopBarRow(
-    query: String,
-    containerColor: androidx.compose.ui.graphics.Color,
-    borderStroke: BorderStroke,
-    onQueryChange: (String) -> Unit,
     onCloseSearch: () -> Unit,
+    onQueryChange: (String) -> Unit,
+    onClearQuery: () -> Unit,
 ) {
-    val colorScheme    = MaterialTheme.colorScheme
-    val focusRequester = remember { FocusRequester() }
+    val colorScheme         = MaterialTheme.colorScheme
+    val focusRequester      = remember { FocusRequester() }
+    val collapseBounceScale = remember { Animatable(1f) }
+    var hadSearchOpen       by remember { mutableStateOf(false) }
 
-    LaunchedEffect(Unit) {
-        focusRequester.requestFocus()
+    // Focus the search field once expanded, and give the circular search button a tactile
+    // spring squish-and-pop when the search input collapses back into it.
+    LaunchedEffect(isSearchActive) {
+        if (isSearchActive) {
+            hadSearchOpen = true
+            collapseBounceScale.snapTo(1f)
+            delay(90.milliseconds)
+            focusRequester.requestFocus()
+        } else if (hadSearchOpen) {
+            delay(170.milliseconds)
+            collapseBounceScale.animateTo(
+                targetValue = 0.85f,
+                animationSpec = tween(durationMillis = 65, easing = FastOutSlowInEasing),
+            )
+            collapseBounceScale.animateTo(
+                targetValue = 1f,
+                animationSpec = spring(
+                    dampingRatio = 0.40f,
+                    stiffness = 620f,
+                ),
+            )
+        }
     }
 
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-        modifier = Modifier.fillMaxWidth(),
+    val searchIconTint by animateColorAsState(
+        targetValue = if (isSearchActive) colorScheme.onSurfaceVariant else colorScheme.primary,
+        animationSpec = tween(durationMillis = 200),
+        label = "search_icon_tint",
+    )
+    val searchFieldAlpha by animateFloatAsState(
+        targetValue = if (isSearchActive) 1f else 0f,
+        animationSpec = tween(
+            durationMillis = if (isSearchActive) 180 else 80,
+            delayMillis = if (isSearchActive) 90 else 0,
+        ),
+        label = "search_field_alpha",
+    )
+
+    BoxWithConstraints(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(TopPillHeight),
     ) {
+        val expandedWidth = (maxWidth - TopPillHeight - TopPillGap).coerceAtLeast(TopPillHeight)
+        val searchPillWidth by animateDpAsState(
+            targetValue = if (isSearchActive) expandedWidth else TopPillHeight,
+            animationSpec = if (isSearchActive) {
+                spring(
+                    dampingRatio = 0.86f,
+                    stiffness = 380f,
+                )
+            } else {
+                tween(
+                    durationMillis = 230,
+                    easing = FastOutSlowInEasing,
+                )
+            },
+            label = "search_pill_morph_width",
+        )
+
+        // Anchored left circular pill: navigates back or collapses active search.
         Surface(
-            onClick = onCloseSearch,
-            modifier = Modifier.size(TopPillHeight),
+            onClick = if (isSearchActive) onCloseSearch else onBackClick,
+            modifier = Modifier
+                .align(Alignment.CenterStart)
+                .size(TopPillHeight),
             shape = CircleShape,
             color = containerColor,
             tonalElevation = TopTonalElevation,
@@ -283,12 +286,62 @@ private fun SearchTopBarRow(
             Box(contentAlignment = Alignment.Center) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
-                    contentDescription = "Cerrar búsqueda",
+                    contentDescription = if (isSearchActive) "Cerrar búsqueda" else "Volver",
                     tint = colorScheme.primary,
                     modifier = Modifier.size(28.dp),
                 )
             }
         }
+
+        // Center title pill: scales and fades away while the search pill stretches across.
+        AnimatedVisibility(
+            visible = !isSearchActive,
+            enter = fadeIn(animationSpec = tween(durationMillis = 200, delayMillis = 120)) +
+                scaleIn(
+                    animationSpec = tween(
+                        durationMillis = 220,
+                        delayMillis = 120,
+                        easing = FastOutSlowInEasing,
+                    ),
+                    initialScale = 0.88f,
+                ),
+            exit = fadeOut(animationSpec = tween(durationMillis = 100)) +
+                scaleOut(
+                    animationSpec = tween(durationMillis = 120, easing = FastOutSlowInEasing),
+                    targetScale = 0.88f,
+                ),
+            modifier = Modifier
+                .align(Alignment.Center)
+                .padding(horizontal = TopPillHeight + 12.dp),
+        ) {
+            Surface(
+                shape = CircleShape,
+                color = containerColor,
+                tonalElevation = TopTonalElevation,
+                shadowElevation = TopShadowElevation,
+                border = borderStroke,
+                modifier = Modifier.height(TopPillHeight),
+            ) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier.padding(horizontal = 24.dp),
+                ) {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+
+        // Right circular search button that stretches leftward into the live search input
+        // and collapses back into the button with a spring bounce.
+        val widthReveal = ((searchPillWidth - 84.dp) / 96.dp).coerceIn(0f, 1f)
+        val effectiveFieldAlpha = (searchFieldAlpha * widthReveal).coerceIn(0f, 1f)
 
         Surface(
             shape = CircleShape,
@@ -297,65 +350,87 @@ private fun SearchTopBarRow(
             shadowElevation = TopShadowElevation,
             border = borderStroke,
             modifier = Modifier
-                .weight(1f)
-                .height(TopPillHeight),
+                .align(Alignment.CenterEnd)
+                .width(searchPillWidth)
+                .height(TopPillHeight)
+                .graphicsLayer {
+                    val bounce = collapseBounceScale.value
+                    scaleX = bounce
+                    scaleY = bounce
+                },
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 16.dp, end = 4.dp),
+                    .then(
+                        if (!isSearchActive) {
+                            Modifier
+                                .clickable(onClick = onOpenSearch)
+                                .semantics { contentDescription = "Buscar estación o ruta" }
+                        } else {
+                            Modifier
+                        },
+                    )
+                    .padding(start = 13.dp, end = 4.dp),
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Search,
                     contentDescription = null,
-                    tint = colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(20.dp),
+                    tint = searchIconTint,
+                    modifier = Modifier.size(22.dp),
                 )
 
-                Box(
-                    contentAlignment = Alignment.CenterStart,
-                    modifier = Modifier.weight(1f),
-                ) {
-                    if (query.isEmpty()) {
-                        Text(
-                            text = "Buscar estación, paradero o ruta…",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                    BasicTextField(
-                        value = query,
-                        onValueChange = onQueryChange,
-                        singleLine = true,
-                        textStyle = MaterialTheme.typography.bodyMedium.copy(
-                            color = colorScheme.onSurface,
-                        ),
-                        cursorBrush = SolidColor(colorScheme.primary),
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .focusRequester(focusRequester),
-                    )
-                }
-
-                if (query.isNotEmpty()) {
+                if (isSearchActive || (effectiveFieldAlpha > 0.01f)) {
                     Box(
-                        contentAlignment = Alignment.Center,
+                        contentAlignment = Alignment.CenterStart,
                         modifier = Modifier
-                            .size(40.dp)
-                            .clip(CircleShape)
-                            .clickable(onClick = { onQueryChange("") }),
+                            .weight(1f)
+                            .padding(start = 8.dp)
+                            .graphicsLayer { alpha = effectiveFieldAlpha },
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Close,
-                            contentDescription = "Borrar texto",
-                            tint = colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(18.dp),
-                        )
+                        if (query.isEmpty()) {
+                            Text(
+                                text = "Buscar estación, paradero o ruta…",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        if (isSearchActive) {
+                            BasicTextField(
+                                value = query,
+                                onValueChange = onQueryChange,
+                                singleLine = true,
+                                textStyle = MaterialTheme.typography.bodyMedium.copy(
+                                    color = colorScheme.onSurface,
+                                ),
+                                cursorBrush = SolidColor(colorScheme.primary),
+                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .focusRequester(focusRequester),
+                            )
+                        }
+                    }
+
+                    if (isSearchActive && query.isNotEmpty()) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(CircleShape)
+                                .graphicsLayer { alpha = effectiveFieldAlpha }
+                                .clickable(onClick = onClearQuery),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "Borrar texto",
+                                tint = colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
                     }
                 }
             }
@@ -367,7 +442,7 @@ private fun SearchTopBarRow(
 private fun NearbyStopsDropdown(
     nearbyStops: List<NearbyStopItem>,
     isTmOnlyMode: Boolean,
-    containerColor: androidx.compose.ui.graphics.Color,
+    containerColor: Color,
     borderStroke: BorderStroke,
     onSelectStop: (String) -> Unit,
 ) {
@@ -425,7 +500,7 @@ private fun NearbyStopsDropdown(
 @Composable
 private fun SearchResultsDropdown(
     results: MapSearchResults,
-    containerColor: androidx.compose.ui.graphics.Color,
+    containerColor: Color,
     borderStroke: BorderStroke,
     onSelectStop: (String) -> Unit,
     onSelectRoute: (String) -> Unit,

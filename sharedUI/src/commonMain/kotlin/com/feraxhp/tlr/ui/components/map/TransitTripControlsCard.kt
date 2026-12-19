@@ -236,7 +236,10 @@ internal fun OrderedStopsTimelineCard(
                             }
 
                             IconButton(
-                                onClick = { onRemoveStop(stop.stopKey) },
+                                onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
+                                    onRemoveStop(stop.stopKey)
+                                },
                                 modifier = Modifier.size(30.dp),
                             ) {
                                 Icon(
@@ -266,6 +269,7 @@ internal fun SitpDestinationRadiusCard(
     onRadiusChange: (Int) -> Unit,
 ) {
     val colorScheme = MaterialTheme.colorScheme
+    val haptic      = LocalHapticFeedback.current
     val maxF        = MAX_SITP_DESTINATION_RADIUS_METERS.toFloat()
     val stepF       = SITP_DESTINATION_RADIUS_STEP_METERS.toFloat()
     val discreteCnt = (MAX_SITP_DESTINATION_RADIUS_METERS / SITP_DESTINATION_RADIUS_STEP_METERS) - 1
@@ -322,6 +326,7 @@ internal fun SitpDestinationRadiusCard(
                     val snapped = ((raw / stepF).roundToInt() * SITP_DESTINATION_RADIUS_STEP_METERS)
                         .coerceIn(0, MAX_SITP_DESTINATION_RADIUS_METERS)
                     if (snapped != radiusMeters) {
+                        haptic.performHapticFeedback(HapticFeedbackType.SegmentFrequentTick)
                         onRadiusChange(snapped)
                     }
                 },

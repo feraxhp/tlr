@@ -5,7 +5,19 @@ import kotlin.math.roundToInt
 import kotlin.time.ExperimentalTime
 import kotlin.time.Clock
 
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.fadeIn
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -47,6 +59,9 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.material.icons.Icons
@@ -113,12 +128,36 @@ fun LiveFeedFreshnessPill(
         buildFreshnessPillLabel(feedState, isOnline)
     }
 
+    val haptic = LocalHapticFeedback.current
+
     AnimatedVisibility(
         visible = feedState.isTrackingActive,
-        enter = fadeIn(),
-        exit = fadeOut(),
+        enter = expandVertically(
+            animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+            expandFrom = Alignment.Top,
+        ) + fadeIn(animationSpec = tween(durationMillis = 180)),
+        exit = shrinkVertically(
+            animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
+            shrinkTowards = Alignment.Top,
+        ) + fadeOut(animationSpec = tween(durationMillis = 140)),
         modifier = modifier,
     ) {
+        val isSyncing    = feedState.isLoading || feedState.isRefreshing
+        val spinRotation = if (isSyncing) {
+            val infiniteTransition = rememberInfiniteTransition(label = "live_feed_refresh_spin")
+            infiniteTransition.animateFloat(
+                initialValue = 0f,
+                targetValue = 360f,
+                animationSpec = infiniteRepeatable(
+                    animation = tween(durationMillis = 850, easing = LinearEasing),
+                    repeatMode = RepeatMode.Restart,
+                ),
+                label = "refresh_icon_rotation",
+            ).value
+        } else {
+            0f
+        }
+
         Surface(
             shape = CircleShape,
             color = containerColor,
@@ -129,9 +168,16 @@ fun LiveFeedFreshnessPill(
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
-                modifier = Modifier.padding(start = 12.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
+                modifier = Modifier
+                    .animateContentSize(
+                        animationSpec = spring(
+                            dampingRatio = Spring.DampingRatioNoBouncy,
+                            stiffness = Spring.StiffnessMediumLow,
+                        ),
+                    )
+                    .padding(start = 12.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
             ) {
-                if (feedState.isLoading || feedState.isRefreshing) {
+                if (isSyncing) {
                     CircularProgressIndicator(
                         color = accentColor,
                         strokeWidth = 2.dp,
@@ -169,7 +215,16 @@ fun LiveFeedFreshnessPill(
                                 colorScheme.surfaceContainerHighest
                             },
                         )
-                        .clickable(onClick = onTogglePause),
+                        .clickable {
+                            haptic.performHapticFeedback(
+                                if (feedState.isPaused) {
+                                    HapticFeedbackType.ToggleOn
+                                } else {
+                                    HapticFeedbackType.ToggleOff
+                                },
+                            )
+                            onTogglePause()
+                        },
                 ) {
                     Icon(
                         imageVector = if (feedState.isPaused) {
@@ -198,13 +253,18 @@ fun LiveFeedFreshnessPill(
                         .size(32.dp)
                         .clip(CircleShape)
                         .background(colorScheme.surfaceContainerHighest)
-                        .clickable(onClick = onRefreshClick),
+                        .clickable {
+                            haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
+                            onRefreshClick()
+                        },
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Refresh,
                         contentDescription = "Actualizar posiciones ahora",
                         tint = colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(16.dp),
+                        modifier = Modifier
+                            .size(16.dp)
+                            .graphicsLayer { rotationZ = spinRotation },
                     )
                 }
             }
@@ -222,6 +282,7 @@ internal fun LiveBusDetailHeader(
     onBack: () -> Unit,
     onDismissSheet: () -> Unit,
 ) {
+    val haptic   = LocalHapticFeedback.current
     val identity = remember(bus.label, bus.licensePlate, bus.vehicleId) {
         buildList {
             if (bus.label.isNotBlank()) add("Móvil ${bus.label}")
@@ -241,7 +302,10 @@ internal fun LiveBusDetailHeader(
             modifier = Modifier
                 .size(40.dp)
                 .clip(CircleShape)
-                .clickable(onClick = onBack),
+                .clickable {
+                    haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
+                    onBack()
+                },
         ) {
             Icon(
                 imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
@@ -277,7 +341,10 @@ internal fun LiveBusDetailHeader(
             modifier = Modifier
                 .size(40.dp)
                 .clip(CircleShape)
-                .clickable(onClick = onDismissSheet),
+                .clickable {
+                    haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
+                    onDismissSheet()
+                },
         ) {
             Icon(
                 imageVector = Icons.Rounded.KeyboardArrowDown,
@@ -499,6 +566,7 @@ internal fun LiveBusDetailBody(
 
         // 4. Compact quick actions row visible without scrolling: Follow, Center, and View Route.
         item(key = "bus_actions_section") {
+            val haptic        = LocalHapticFeedback.current
             val buttonPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)
 
             Row(
@@ -508,7 +576,10 @@ internal fun LiveBusDetailBody(
             ) {
                 if (isFollowed) {
                     Button(
-                        onClick = { onToggleFollow(bus) },
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.ToggleOff)
+                            onToggleFollow(bus)
+                        },
                         contentPadding = buttonPadding,
                         modifier = Modifier.weight(1.15f),
                     ) {
@@ -527,7 +598,10 @@ internal fun LiveBusDetailBody(
                     }
                 } else {
                     FilledTonalButton(
-                        onClick = { onToggleFollow(bus) },
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.Confirm)
+                            onToggleFollow(bus)
+                        },
                         contentPadding = buttonPadding,
                         modifier = Modifier.weight(1.15f),
                     ) {
@@ -547,7 +621,10 @@ internal fun LiveBusDetailBody(
                 }
 
                 FilledTonalButton(
-                    onClick = { onCenterBus(bus) },
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
+                        onCenterBus(bus)
+                    },
                     contentPadding = buttonPadding,
                     modifier = Modifier.weight(1f),
                 ) {
@@ -566,7 +643,10 @@ internal fun LiveBusDetailBody(
                 }
 
                 OutlinedButton(
-                    onClick = { onOpenRoute(bus.route.id) },
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
+                        onOpenRoute(bus.route.id)
+                    },
                     contentPadding = buttonPadding,
                     modifier = Modifier.weight(1f),
                 ) {

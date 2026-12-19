@@ -19,14 +19,17 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
-import androidx.compose.animation.slideOutVertically
-import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.togetherWith
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.fadeIn
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.runtime.mutableStateOf
@@ -121,15 +124,17 @@ fun TransitSyncStatusPill(
         else -> SyncBannerMode.Hidden
     }
 
+    val haptic = LocalHapticFeedback.current
+
     AnimatedVisibility(
         visible = bannerMode != SyncBannerMode.Hidden,
-        enter = slideInVertically(
-            animationSpec = tween(durationMillis = 200),
-            initialOffsetY = { -it },
-        ) + fadeIn(animationSpec = tween(durationMillis = 160)),
-        exit = slideOutVertically(
-            animationSpec = tween(durationMillis = 180),
-            targetOffsetY = { -it },
+        enter = expandVertically(
+            animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+            expandFrom = Alignment.Top,
+        ) + fadeIn(animationSpec = tween(durationMillis = 180)),
+        exit = shrinkVertically(
+            animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
+            shrinkTowards = Alignment.Top,
         ) + fadeOut(animationSpec = tween(durationMillis = 140)),
         modifier = modifier,
     ) {
@@ -142,8 +147,14 @@ fun TransitSyncStatusPill(
         ) { mode ->
             SyncBannerSurface(
                 mode = mode,
-                onRetry = onRetry,
-                onDismissOffline = { dismissedOfflineBanner = true },
+                onRetry = {
+                    haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
+                    onRetry()
+                },
+                onDismissOffline = {
+                    haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
+                    dismissedOfflineBanner = true
+                },
             )
         }
     }

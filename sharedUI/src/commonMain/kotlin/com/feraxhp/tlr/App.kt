@@ -8,6 +8,8 @@ import kotlinx.serialization.json.Json
 
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.animation.core.FastOutLinearInEasing
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.AnimatedVisibility
@@ -18,7 +20,13 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.saveable.Saver
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Box
 import androidx.compose.animation.fadeOut
@@ -89,27 +97,53 @@ fun App(
                 entry<Screens.Error> { Text("¿Te perdiste?") }
             }
 
+            // Rendered above Navigator so MapScreen rises underneath while the bar fades downward.
             AnimatedVisibility(
                 visible = showFloatingBar,
                 enter = slideInVertically(
-                    animationSpec = tween(durationMillis = 280),
+                    animationSpec = tween(durationMillis = 340, delayMillis = 60, easing = FastOutSlowInEasing),
                     initialOffsetY = { it },
-                ) + fadeIn(animationSpec = tween(durationMillis = 220)),
+                ) + fadeIn(
+                    animationSpec = tween(durationMillis = 260, delayMillis = 60, easing = FastOutSlowInEasing),
+                ),
                 exit = slideOutVertically(
-                    animationSpec = tween(durationMillis = 240),
+                    animationSpec = tween(durationMillis = 300, easing = FastOutLinearInEasing),
                     targetOffsetY = { it },
-                ) + fadeOut(animationSpec = tween(durationMillis = 180)),
+                ) + fadeOut(
+                    animationSpec = tween(durationMillis = 240, easing = FastOutLinearInEasing),
+                ),
                 modifier = Modifier.align(Alignment.BottomCenter),
             ) {
-                FloatingNavBar(
-                    selectedTab = selectedTab,
-                    onHomeClick = {},
-                    onMapClick = {
-                        if (backStack.lastOrNull() != Screens.Map) {
-                            backStack.push(Screens.Map)
-                        }
+                val isAnimatingBar = transition.isRunning
+                Box(
+                    modifier = if (isAnimatingBar) {
+                        Modifier
+                            .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
+                            .drawWithContent {
+                                drawContent()
+                                drawRect(
+                                    brush = Brush.verticalGradient(
+                                        0.0f to Color.Black,
+                                        0.55f to Color.Black,
+                                        1.0f to Color.Transparent,
+                                    ),
+                                    blendMode = BlendMode.DstIn,
+                                )
+                            }
+                    } else {
+                        Modifier
                     },
-                )
+                ) {
+                    FloatingNavBar(
+                        selectedTab = selectedTab,
+                        onHomeClick = {},
+                        onMapClick = {
+                            if (backStack.lastOrNull() != Screens.Map) {
+                                backStack.push(Screens.Map)
+                            }
+                        },
+                    )
+                }
             }
         }
     }

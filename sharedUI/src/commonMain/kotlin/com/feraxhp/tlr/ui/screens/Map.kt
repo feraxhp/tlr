@@ -37,11 +37,25 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Icon
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.togetherWith
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.fadeIn
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.clickable
 import androidx.compose.material3.Text
@@ -53,8 +67,12 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.material.icons.Icons
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
@@ -84,7 +102,6 @@ import org.maplibre.compose.map.rememberMapState
 import org.maplibre.compose.overlay.MapOverlay
 import org.maplibre.compose.overlay.include
 import org.maplibre.compose.util.DpPadding
-import org.maplibre.compose.map.MapUiOptions
 import org.maplibre.compose.map.MaplibreMap
 import org.maplibre.spatialk.geojson.BoundingBox
 import org.maplibre.spatialk.geojson.Position
@@ -112,6 +129,7 @@ import com.feraxhp.tlr.transit.ActiveJourneyStop
 import com.feraxhp.tlr.map.location.UserLocation
 import com.feraxhp.tlr.transit.PointSearchRole
 import com.feraxhp.tlr.viewModel.LocalMapVM
+import com.feraxhp.tlr.map.buildMapUiOptions
 import com.feraxhp.tlr.map.MaterialMapStyle
 import com.feraxhp.tlr.map.TileSourceConfig
 import com.feraxhp.tlr.map.BogotaMapConfig
@@ -145,6 +163,7 @@ fun MapScreen(
 ) {
     val mapVM              = LocalMapVM.current
     val navigator          = LocalNavigator.current
+    val haptic             = LocalHapticFeedback.current
     val locationController = rememberUserLocationController()
     val isOnline           = rememberIsOnline()
 
@@ -191,26 +210,29 @@ fun MapScreen(
     val originZoneRole   = rememberHarmonizedColorRole(seed = TransitOverlayConfig.Selection.originZoneSeed)
     val loadColor        = MaterialMapStyle.loadBackgroundColor(colorScheme, isDark)
 
-    var sheetHeightDp             by remember { mutableStateOf(0.dp) }
-    var isSearchActive            by remember { mutableStateOf(false) }
-    var askedLocationOnEnter      by rememberSaveable { mutableStateOf(false) }
-    var pendingCenterOnUser       by remember { mutableStateOf(false) }
-    var needsRouteRecenter        by remember { mutableStateOf(false) }
-    var isMapReadyToMount         by remember { mutableStateOf(false) }
-    var detailLayersStage         by remember { mutableIntStateOf(0) }
+    var sheetHeightDp        by remember { mutableStateOf(0.dp) }
+    var isSearchActive       by remember { mutableStateOf(false) }
+    var askedLocationOnEnter by rememberSaveable { mutableStateOf(false) }
+    var pendingCenterOnUser  by remember { mutableStateOf(false) }
+    var needsRouteRecenter   by remember { mutableStateOf(false) }
+    var isMapReadyToMount    by remember { mutableStateOf(false) }
+    var controlsEntered      by remember { mutableStateOf(false) }
+    var detailLayersStage    by remember { mutableIntStateOf(0) }
 
     val isTmOnlyMode        by rememberUpdatedState(selectionState.isTmOnlyMode)
     val isPointSearchActive by rememberUpdatedState(selectionState.pointSearch.isActive)
     val activePickingRole   by rememberUpdatedState(selectionState.pointSearch.activePickingRole)
 
     // Let the navigation transition paint its initial chrome frames before initializing native
-    // MapLibre GL, then progressively feed close-zoom detail GeoJSON layers so initial zoom
-    // stays fluid without blocking the main thread on 7,400+ invisible SITP stops.
+    // MapLibre GL, then choreograph the floating chrome entrance and progressively feed
+    // close-zoom detail GeoJSON layers so initial zoom stays fluid.
     LaunchedEffect(Unit) {
         withFrameNanos {}
         withFrameNanos {}
         isMapReadyToMount = true
-        delay(180.milliseconds)
+        delay(60.milliseconds)
+        controlsEntered = true
+        delay(120.milliseconds)
         detailLayersStage = 1
         delay(220.milliseconds)
         detailLayersStage = 2
@@ -289,9 +311,7 @@ fun MapScreen(
         )
     }
     val uiOptions = remember(loadColor) {
-        MapUiOptions {
-            this.loadColor = loadColor
-        }
+        buildMapUiOptions(loadColor = loadColor)
     }
 
     val shouldLoadDetailedStations = (detailLayersStage >= 1) || selectionState.hasSelection
@@ -333,7 +353,7 @@ fun MapScreen(
         }
     }
 
-    val mapInteractions = remember(mapState, mapVM, coroutineScope) {
+    val mapInteractions = remember(mapState, mapVM, coroutineScope, haptic) {
         MapInteractions(MapInteractions.Standard) {
             callbacks {
                 click {
@@ -341,6 +361,7 @@ fun MapScreen(
                         if (isPointSearchActive && (activePickingRole != null)) {
                             val pos = event.position
                             if (pos != null) {
+                                haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
                                 mapVM.onMapPointSelected(pos.longitude, pos.latitude)
                                 return@onEvent ClickResult.Consume
                             }
@@ -368,6 +389,7 @@ fun MapScreen(
                                 feature.properties?.get("vehicleId")?.jsonPrimitive?.contentOrNull
                             }
                             if (vehicleId != null) {
+                                haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
                                 mapVM.selectLiveBus(vehicleId)
                                 return@launch
                             }
@@ -383,6 +405,7 @@ fun MapScreen(
                                     ?: props["stopKey"]?.jsonPrimitive?.contentOrNull
                             }
                             if (stopKey != null) {
+                                haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
                                 mapVM.clearSelectedLiveBus()
                                 mapVM.onStopTapped(stopKey)
                             }
@@ -394,6 +417,7 @@ fun MapScreen(
                     onEvent { event ->
                         val pos = event.position
                         if (pos != null) {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                             mapVM.onMapPointSelected(pos.longitude, pos.latitude)
                             ClickResult.Consume
                         } else {
@@ -627,12 +651,31 @@ fun MapScreen(
             )
         }
 
+        val pillEnter = remember {
+            expandVertically(
+                animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+                expandFrom = Alignment.Top,
+            ) + fadeIn(animationSpec = tween(durationMillis = 180))
+        }
+        val pillExit = remember {
+            shrinkVertically(
+                animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
+                shrinkTowards = Alignment.Top,
+            ) + fadeOut(animationSpec = tween(durationMillis = 140))
+        }
+
         Column(
             verticalArrangement = Arrangement.spacedBy(8.dp),
             modifier = Modifier
                 .align(Alignment.TopStart)
                 .statusBarsPadding()
-                .padding(start = 12.dp, top = TOP_CONTROLS_OFFSET, end = 72.dp),
+                .padding(start = 12.dp, top = TOP_CONTROLS_OFFSET, end = 72.dp)
+                .animateContentSize(
+                    animationSpec = spring(
+                        dampingRatio = Spring.DampingRatioNoBouncy,
+                        stiffness = Spring.StiffnessMediumLow,
+                    ),
+                ),
         ) {
             TransitSyncStatusPill(
                 syncState = syncState,
@@ -650,8 +693,8 @@ fun MapScreen(
             val activeFollowedBus = liveBusState.followedBus
             AnimatedVisibility(
                 visible = activeFollowedBus != null,
-                enter = fadeIn(),
-                exit = fadeOut(),
+                enter = pillEnter,
+                exit = pillExit,
             ) {
                 activeFollowedBus?.let { bus ->
                     FollowingBusPill(
@@ -665,8 +708,8 @@ fun MapScreen(
             val detectedBoarded = liveBusState.detectedBoardedBus
             AnimatedVisibility(
                 visible = (detectedBoarded != null) && (activeFollowedBus == null),
-                enter = fadeIn(),
-                exit = fadeOut(),
+                enter = pillEnter,
+                exit = pillExit,
             ) {
                 detectedBoarded?.let { detected ->
                     BoardedBusSuggestionPill(
@@ -679,8 +722,8 @@ fun MapScreen(
 
             AnimatedVisibility(
                 visible = locationController.hasCoarseOnly && !locationController.hasPermission,
-                enter = fadeIn(),
-                exit = fadeOut(),
+                enter = pillEnter,
+                exit = pillExit,
             ) {
                 Surface(
                     shape = CircleShape,
@@ -693,7 +736,10 @@ fun MapScreen(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         modifier = Modifier
                             .clip(CircleShape)
-                            .clickable(onClick = locationController.requestPermission)
+                            .clickable {
+                                haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
+                                locationController.requestPermission()
+                            }
                             .padding(horizontal = 12.dp, vertical = 7.dp),
                     ) {
                         Icon(
@@ -713,8 +759,8 @@ fun MapScreen(
             val pickingRole = selectionState.pointSearch.activePickingRole
             AnimatedVisibility(
                 visible = selectionState.pointSearch.isActive && (pickingRole != null),
-                enter = fadeIn(),
-                exit = fadeOut(),
+                enter = pillEnter,
+                exit = pillExit,
             ) {
                 val isOriginPick = pickingRole == PointSearchRole.ORIGIN
                 val pillColor    = if (isOriginPick) transitColors.originZone else transitColors.sitp
@@ -748,7 +794,10 @@ fun MapScreen(
                             modifier = Modifier
                                 .size(28.dp)
                                 .clip(CircleShape)
-                                .clickable(onClick = mapVM::cancelPickingPoint),
+                                .clickable {
+                                    haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
+                                    mapVM.cancelPickingPoint()
+                                },
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.Close,
@@ -761,18 +810,15 @@ fun MapScreen(
             }
         }
 
-        AnimatedVisibility(
-            visible = !isSearchActive,
-            enter = fadeIn(),
-            exit = fadeOut(),
+        val showRightControls = controlsEntered && !isSearchActive
+        Column(
+            verticalArrangement = Arrangement.spacedBy(8.dp),
             modifier = Modifier
                 .align(Alignment.TopEnd)
                 .statusBarsPadding()
                 .padding(top = TOP_CONTROLS_OFFSET, end = 14.dp),
         ) {
-            Column(
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
+            StaggeredMapControl(visible = showRightControls, delayMillis = 0) {
                 MapLayerToggleButton(
                     checked = showSitpZones,
                     onToggle = mapVM::toggleSitpZones,
@@ -780,7 +826,9 @@ fun MapScreen(
                     uncheckedIcon = Icons.Outlined.Layers,
                     contentDescription = if (showSitpZones) "Ocultar zonas SITP" else "Mostrar zonas SITP",
                 )
+            }
 
+            StaggeredMapControl(visible = showRightControls, delayMillis = 55) {
                 MapLayerToggleButton(
                     checked = showTrunkLines,
                     onToggle = mapVM::toggleTrunkLines,
@@ -788,6 +836,7 @@ fun MapScreen(
                     uncheckedIcon = Icons.Outlined.Route,
                     contentDescription = if (showTrunkLines) "Ocultar troncales" else "Mostrar troncales",
                 )
+            }
 
             val locationReady = locationController.hasPermission && locationController.isLocationEnabled
             val locationIcon  = when {
@@ -795,51 +844,58 @@ fun MapScreen(
                 locationController.location != null  -> Icons.Rounded.MyLocation
                 else                                 -> Icons.Rounded.LocationSearching
             }
-            MapLayerToggleButton(
-                checked = locationReady && (locationController.location != null),
-                onToggle = ::onMyLocationClick,
-                checkedIcon = locationIcon,
-                uncheckedIcon = locationIcon,
-                contentDescription = "Mi ubicación",
-            )
+            StaggeredMapControl(visible = showRightControls, delayMillis = 110) {
+                MapLayerToggleButton(
+                    checked = locationReady && (locationController.location != null),
+                    onToggle = ::onMyLocationClick,
+                    checkedIcon = locationIcon,
+                    uncheckedIcon = locationIcon,
+                    contentDescription = "Mi ubicación",
+                    isToggleHaptic = false,
+                )
+            }
 
-            MapLayerToggleButton(
-                checked = selectionState.pointSearch.isActive,
-                onToggle = mapVM::togglePointSearchMode,
-                checkedIcon = Icons.Rounded.PinDrop,
-                uncheckedIcon = Icons.Outlined.PinDrop,
-                contentDescription = "Buscar rutas por zonas",
-            )
+            StaggeredMapControl(visible = showRightControls, delayMillis = 165) {
+                MapLayerToggleButton(
+                    checked = selectionState.pointSearch.isActive,
+                    onToggle = mapVM::togglePointSearchMode,
+                    checkedIcon = Icons.Rounded.PinDrop,
+                    uncheckedIcon = Icons.Outlined.PinDrop,
+                    contentDescription = "Buscar rutas por zonas",
+                )
+            }
 
             val is3dTilted = mapState.cameraPosition.pitch >= PITCH_3D_THRESHOLD
-            MapCameraDimensionButton(
-                is3d = is3dTilted,
-                onToggle = {
-                    val targetPitch = if (is3dTilted) 0.0 else PITCH_3D_ANGLE
-                    coroutineScope.launch {
-                        mapState.animateCamera(
-                            update = CameraUpdate(pitch = targetPitch),
-                            animation = CameraAnimation.Ease(from = CameraAnimation.Ease.Standard) {
-                                duration = 380.milliseconds
-                            },
-                        )
-                    }
-                },
-            )
+            StaggeredMapControl(visible = showRightControls, delayMillis = 220) {
+                MapCameraDimensionButton(
+                    is3d = is3dTilted,
+                    onToggle = {
+                        val targetPitch = if (is3dTilted) 0.0 else PITCH_3D_ANGLE
+                        coroutineScope.launch {
+                            mapState.animateCamera(
+                                update = CameraUpdate(pitch = targetPitch),
+                                animation = CameraAnimation.Ease(from = CameraAnimation.Ease.Standard) {
+                                    duration = 380.milliseconds
+                                },
+                            )
+                        }
+                    },
+                )
+            }
 
-                AnimatedVisibility(
-                    visible = bounds != null,
-                    enter = fadeIn(),
-                    exit = fadeOut(),
-                ) {
-                    MapLayerToggleButton(
-                        checked = needsRouteRecenter,
-                        onToggle = { bounds?.let(::fitSelectionBounds) },
-                        checkedIcon = Icons.Rounded.CenterFocusStrong,
-                        uncheckedIcon = Icons.Rounded.CenterFocusStrong,
-                        contentDescription = "Centrar ruta",
-                    )
-                }
+            StaggeredMapControl(
+                visible = showRightControls && (bounds != null),
+                delayMillis = 275,
+                collapseWhenHidden = true,
+            ) {
+                MapLayerToggleButton(
+                    checked = needsRouteRecenter,
+                    onToggle = { bounds?.let(::fitSelectionBounds) },
+                    checkedIcon = Icons.Rounded.CenterFocusStrong,
+                    uncheckedIcon = Icons.Rounded.CenterFocusStrong,
+                    contentDescription = "Centrar ruta",
+                    isToggleHaptic = false,
+                )
             }
         }
 
@@ -892,8 +948,8 @@ fun MapScreen(
         // Semi-transparent scrim blocking taps behind the search overlay and closing it on tap outside.
         AnimatedVisibility(
             visible = isSearchActive,
-            enter = fadeIn(),
-            exit = fadeOut(),
+            enter = fadeIn(animationSpec = tween(durationMillis = 180)),
+            exit = fadeOut(animationSpec = tween(durationMillis = 140)),
             modifier = Modifier.fillMaxSize(),
         ) {
             Box(
@@ -917,27 +973,87 @@ fun MapScreen(
             selectionState.isTmOnlyMode         -> "Mapa · TM"
             else                                -> "Mapa"
         }
-        MapTopAppBar(
-            title = barTitle,
-            isSearchActive = isSearchActive,
-            searchQuery = searchQuery,
-            searchResults = searchResults,
-            nearbyStops = nearbyStops,
-            isTmOnlyMode = selectionState.isTmOnlyMode,
-            onBackClick = { navigator.pop() },
-            onOpenSearch = { isSearchActive = true },
-            onCloseSearch = {
-                isSearchActive = false
-                mapVM.clearSearchQuery()
+        AnimatedVisibility(
+            visible = controlsEntered,
+            enter = fadeIn(animationSpec = tween(durationMillis = 220)) +
+                slideInVertically(
+                    animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing),
+                    initialOffsetY = { -it },
+                ),
+            modifier = Modifier.align(Alignment.TopCenter),
+        ) {
+            MapTopAppBar(
+                title = barTitle,
+                isSearchActive = isSearchActive,
+                searchQuery = searchQuery,
+                searchResults = searchResults,
+                nearbyStops = nearbyStops,
+                isTmOnlyMode = selectionState.isTmOnlyMode,
+                onBackClick = { navigator.pop() },
+                onOpenSearch = { isSearchActive = true },
+                onCloseSearch = {
+                    isSearchActive = false
+                    mapVM.clearSearchQuery()
+                },
+                onSearchQueryChange = mapVM::updateSearchQuery,
+                onSelectStop = mapVM::onStopTapped,
+                onSelectRoute = mapVM::openRouteDetail,
+                modifier = Modifier
+                    .statusBarsPadding()
+                    .padding(start = 12.dp, top = 8.dp, end = 12.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun StaggeredMapControl(
+    visible: Boolean,
+    delayMillis: Int,
+    collapseWhenHidden: Boolean = false,
+    content: @Composable () -> Unit,
+) {
+    val density    = LocalDensity.current
+    val offscreenX = with(density) { 80.dp.toPx() }
+    val progress   = remember { Animatable(0f) }
+
+    LaunchedEffect(visible) {
+        if (visible) {
+            if (delayMillis > 0) {
+                delay(delayMillis.milliseconds)
+            }
+            progress.animateTo(
+                targetValue = 1f,
+                animationSpec = tween(
+                    durationMillis = 380,
+                    easing = FastOutSlowInEasing,
+                ),
+            )
+        } else {
+            progress.animateTo(
+                targetValue = 0f,
+                animationSpec = tween(
+                    durationMillis = 160,
+                    easing = FastOutSlowInEasing,
+                ),
+            )
+        }
+    }
+
+    val value = progress.value
+    if (collapseWhenHidden && !visible && (value <= 0.001f)) return
+
+    Box(
+        modifier = Modifier
+            .size(44.dp)
+            .graphicsLayer {
+                translationX = (1f - value) * offscreenX
+                alpha = (value * 1.45f).coerceIn(0f, 1f)
             },
-            onSearchQueryChange = mapVM::updateSearchQuery,
-            onSelectStop = mapVM::onStopTapped,
-            onSelectRoute = mapVM::openRouteDetail,
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .statusBarsPadding()
-                .padding(start = 12.dp, top = 8.dp, end = 12.dp),
-        )
+    ) {
+        if (visible || (value > 0.001f)) {
+            content()
+        }
     }
 }
 
@@ -955,19 +1071,47 @@ private fun MapLayerToggleButton(
     uncheckedIcon: ImageVector,
     contentDescription: String,
     modifier: Modifier = Modifier,
+    isToggleHaptic: Boolean = true,
 ) {
-    val colorScheme = MaterialTheme.colorScheme
+    val colorScheme       = MaterialTheme.colorScheme
+    val haptic            = LocalHapticFeedback.current
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val pressScale by animateFloatAsState(
+        targetValue = if (isPressed) 0.90f else 1f,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessMedium,
+        ),
+        label = "map_control_press_scale",
+    )
     val containerColor by animateColorAsState(
         targetValue = if (checked) colorScheme.primaryContainer else colorScheme.surfaceContainerHigh,
+        label = "map_control_container_color",
     )
     val contentColor by animateColorAsState(
         targetValue = if (checked) colorScheme.onPrimaryContainer else colorScheme.onSurfaceVariant,
+        label = "map_control_content_color",
     )
 
     Surface(
         checked = checked,
-        onCheckedChange = { onToggle() },
-        modifier = modifier.size(44.dp),
+        onCheckedChange = { nextChecked ->
+            val feedback = when {
+                !isToggleHaptic -> HapticFeedbackType.ContextClick
+                nextChecked     -> HapticFeedbackType.ToggleOn
+                else            -> HapticFeedbackType.ToggleOff
+            }
+            haptic.performHapticFeedback(feedback)
+            onToggle()
+        },
+        interactionSource = interactionSource,
+        modifier = modifier
+            .size(44.dp)
+            .graphicsLayer {
+                scaleX = pressScale
+                scaleY = pressScale
+            },
         shape = CircleShape,
         color = containerColor,
         contentColor = contentColor,
@@ -989,20 +1133,43 @@ private fun MapCameraDimensionButton(
     onToggle: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val colorScheme = MaterialTheme.colorScheme
+    val colorScheme       = MaterialTheme.colorScheme
+    val haptic            = LocalHapticFeedback.current
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val pressScale by animateFloatAsState(
+        targetValue = if (isPressed) 0.90f else 1f,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessMedium,
+        ),
+        label = "map_dimension_press_scale",
+    )
     val containerColor by animateColorAsState(
         targetValue = if (is3d) colorScheme.primaryContainer else colorScheme.surfaceContainerHigh,
+        label = "map_dimension_container_color",
     )
     val contentColor by animateColorAsState(
         targetValue = if (is3d) colorScheme.onPrimaryContainer else colorScheme.onSurfaceVariant,
+        label = "map_dimension_content_color",
     )
     val description = if (is3d) "Cambiar a vista 2D" else "Cambiar a vista 3D"
 
     Surface(
         checked = is3d,
-        onCheckedChange = { onToggle() },
+        onCheckedChange = { nextIs3d ->
+            haptic.performHapticFeedback(
+                if (nextIs3d) HapticFeedbackType.ToggleOn else HapticFeedbackType.ToggleOff,
+            )
+            onToggle()
+        },
+        interactionSource = interactionSource,
         modifier = modifier
             .size(44.dp)
+            .graphicsLayer {
+                scaleX = pressScale
+                scaleY = pressScale
+            }
             .semantics { contentDescription = description },
         shape = CircleShape,
         color = containerColor,
@@ -1010,11 +1177,30 @@ private fun MapCameraDimensionButton(
         shadowElevation = 3.dp,
     ) {
         Box(contentAlignment = Alignment.Center) {
-            Text(
-                text = if (is3d) "3D" else "2D",
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.Bold,
-            )
+            AnimatedContent(
+                targetState = is3d,
+                transitionSpec = {
+                    val direction = if (targetState) 1 else -1
+                    (
+                        slideInVertically(
+                            animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
+                            initialOffsetY = { it * direction },
+                        ) + fadeIn(animationSpec = tween(durationMillis = 160))
+                    ) togetherWith (
+                        slideOutVertically(
+                            animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
+                            targetOffsetY = { -it * direction },
+                        ) + fadeOut(animationSpec = tween(durationMillis = 120))
+                    )
+                },
+                label = "map_camera_dimension_label",
+            ) { tilted ->
+                Text(
+                    text = if (tilted) "3D" else "2D",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                )
+            }
         }
     }
 }

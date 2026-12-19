@@ -41,6 +41,9 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.AnimatedVisibility
@@ -52,13 +55,18 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.fadeIn
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.material.icons.Icons
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.clip
@@ -240,6 +248,7 @@ private fun ReopenSelectionSheetButton(
     onClearSelection: () -> Unit,
 ) {
     val colorScheme = MaterialTheme.colorScheme
+    val haptic      = LocalHapticFeedback.current
     val summary     = remember(selectionState, selectedBus) {
         buildCollapsedSummary(selectionState, selectedBus)
     }
@@ -260,7 +269,10 @@ private fun ReopenSelectionSheetButton(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier
                     .clip(CircleShape)
-                    .clickable(onClick = onShowSheet)
+                    .clickable {
+                        haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
+                        onShowSheet()
+                    }
                     .padding(horizontal = 4.dp, vertical = 8.dp),
             ) {
                 Icon(
@@ -282,7 +294,10 @@ private fun ReopenSelectionSheetButton(
                 modifier = Modifier
                     .size(36.dp)
                     .clip(CircleShape)
-                    .clickable(onClick = onClearSelection),
+                    .clickable {
+                        haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
+                        onClearSelection()
+                    },
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Close,
@@ -335,6 +350,7 @@ private fun TransitSelectionSheet(
 ) {
     val colorScheme    = MaterialTheme.colorScheme
     val density        = LocalDensity.current
+    val haptic         = LocalHapticFeedback.current
     val coroutineScope = rememberCoroutineScope()
 
     val compactPx  = with(density) { compactHeight.toPx() }
@@ -361,6 +377,7 @@ private fun TransitSelectionSheet(
                 ((velocityY > DISMISS_VELOCITY_PX_PER_S) && (current <= halfPx + 24f))
 
             if (shouldDismiss) {
+                haptic.performHapticFeedback(HapticFeedbackType.GestureEnd)
                 sheetHeightPx.animateTo(
                     targetValue = 0f,
                     animationSpec = tween(durationMillis = 150),
@@ -372,6 +389,7 @@ private fun TransitSelectionSheet(
 
             val detents = floatArrayOf(compactPx, halfPx, expandedPx)
             val target  = detents.minBy { abs(it - projected) }
+            haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
             onSheetHeightChanged(with(density) { target.toDp() })
             sheetHeightPx.animateTo(
                 targetValue = target,
@@ -381,6 +399,7 @@ private fun TransitSelectionSheet(
     }
 
     fun cycleDetent() {
+        haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
         coroutineScope.launch {
             val current = sheetHeightPx.value
             val next = when {
@@ -507,15 +526,27 @@ private fun TransitSelectionSheet(
             } else if (inspectedRoute != null) {
                 RouteDetailHeader(
                     detail = inspectedRoute,
-                    onBack = onCloseRouteDetail,
-                    onDismissSheet = onDismissSheet,
+                    onBack = {
+                        haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
+                        onCloseRouteDetail()
+                    },
+                    onDismissSheet = {
+                        haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
+                        onDismissSheet()
+                    },
                 )
             } else if (activeJourney != null) {
                 ActiveJourneyHeader(
                     detail = activeJourney,
                     liveBusState = liveBusState,
-                    onBack = onCloseActiveJourney,
-                    onDismissSheet = onDismissSheet,
+                    onBack = {
+                        haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
+                        onCloseActiveJourney()
+                    },
+                    onDismissSheet = {
+                        haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
+                        onDismissSheet()
+                    },
                 )
             } else {
                 val pointSearch = selectionState.pointSearch
@@ -534,14 +565,34 @@ private fun TransitSelectionSheet(
                         .fillMaxWidth()
                         .padding(start = 16.dp, end = 6.dp, bottom = 6.dp),
                 ) {
-                    Text(
-                        text = headerTitle,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+                    AnimatedContent(
+                        targetState = headerTitle,
+                        transitionSpec = {
+                            (
+                                fadeIn(animationSpec = tween(180)) +
+                                    slideInVertically(
+                                        animationSpec = tween(200, easing = FastOutSlowInEasing),
+                                        initialOffsetY = { it / 4 },
+                                    )
+                            ) togetherWith (
+                                fadeOut(animationSpec = tween(120)) +
+                                    slideOutVertically(
+                                        animationSpec = tween(140, easing = FastOutSlowInEasing),
+                                        targetOffsetY = { -it / 4 },
+                                    )
+                            )
+                        },
+                        label = "sheet_overview_header_title",
                         modifier = Modifier.weight(1f),
-                    )
+                    ) { animatedTitle ->
+                        Text(
+                            text = animatedTitle,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
 
                     val canSwap = if (pointSearch.isActive) {
                         (pointSearch.origin != null) && (pointSearch.destination != null)
@@ -554,13 +605,14 @@ private fun TransitSelectionSheet(
                             modifier = Modifier
                                 .size(40.dp)
                                 .clip(CircleShape)
-                                .clickable(
-                                    onClick = if (pointSearch.isActive) {
-                                        onSwapPointAnchors
+                                .clickable {
+                                    haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
+                                    if (pointSearch.isActive) {
+                                        onSwapPointAnchors()
                                     } else {
-                                        onReverseStopOrder
-                                    },
-                                ),
+                                        onReverseStopOrder()
+                                    }
+                                },
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.SwapVert,
@@ -575,7 +627,10 @@ private fun TransitSelectionSheet(
                         modifier = Modifier
                             .height(36.dp)
                             .clip(CircleShape)
-                            .clickable(onClick = onClearSelection)
+                            .clickable {
+                                haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
+                                onClearSelection()
+                            }
                             .padding(horizontal = 10.dp),
                     ) {
                         Text(
@@ -591,7 +646,10 @@ private fun TransitSelectionSheet(
                         modifier = Modifier
                             .size(40.dp)
                             .clip(CircleShape)
-                            .clickable(onClick = onDismissSheet),
+                            .clickable {
+                                haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
+                                onDismissSheet()
+                            },
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.KeyboardArrowDown,
@@ -636,8 +694,14 @@ private fun TransitSelectionSheet(
                         RouteDetailBody(
                             detail = inspectedRoute,
                             transferAccentColor = transferAccentColor,
-                            onFocusStop = ::focusRouteStopAndRevealMap,
-                            onToggleStopSelection = onToggleStopPreservingInspection,
+                            onFocusStop = { stop ->
+                                haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
+                                focusRouteStopAndRevealMap(stop)
+                            },
+                            onToggleStopSelection = { stopKey ->
+                                haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
+                                onToggleStopPreservingInspection(stopKey)
+                            },
                         )
                     }
                     mode.startsWith("active:") && (activeJourney != null) -> {
@@ -645,10 +709,22 @@ private fun TransitSelectionSheet(
                             detail = activeJourney,
                             liveBusState = liveBusState,
                             transferAccentColor = transferAccentColor,
-                            onSelectLegRoute = onSelectActiveJourneyLegRoute,
-                            onOpenRouteDetail = onOpenRouteDetail,
-                            onFocusStop = ::focusActiveStopAndRevealMap,
-                            onFocusBus = ::focusLiveBusAndRevealMap,
+                            onSelectLegRoute = { legIndex, routeId ->
+                                haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
+                                onSelectActiveJourneyLegRoute(legIndex, routeId)
+                            },
+                            onOpenRouteDetail = { routeId ->
+                                haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
+                                onOpenRouteDetail(routeId)
+                            },
+                            onFocusStop = { stop ->
+                                haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
+                                focusActiveStopAndRevealMap(stop)
+                            },
+                            onFocusBus = { bus ->
+                                haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
+                                focusLiveBusAndRevealMap(bus)
+                            },
                         )
                     }
                     else -> {
@@ -703,6 +779,7 @@ private fun SelectionOverviewBody(
     onDestinationPointRadiusChange: (Int) -> Unit,
 ) {
     val colorScheme = MaterialTheme.colorScheme
+    val haptic      = LocalHapticFeedback.current
     val singleStop  = selectionState.selectedStops.singleOrNull()
     val pointSearch = selectionState.pointSearch
 
@@ -748,8 +825,14 @@ private fun SelectionOverviewBody(
                         selectionState = selectionState,
                         transferAccentColor = transferAccentColor,
                         emptyTransferHint = "No se encontraron combinaciones con transbordo en estos radios. Prueba ampliar alguno de los radios.",
-                        onSelectJourney = onSelectJourney,
-                        onOpenRouteDetail = onOpenRouteDetail,
+                        onSelectJourney = { journeyId ->
+                            haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
+                            onSelectJourney(journeyId)
+                        },
+                        onOpenRouteDetail = { routeId ->
+                            haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
+                            onOpenRouteDetail(routeId)
+                        },
                     )
                 }
             }
@@ -769,6 +852,7 @@ private fun SelectionOverviewBody(
                         text = "Toca una fila para dibujarla, la píldora para ver su recorrido, o toca otra estación como destino.",
                         style = MaterialTheme.typography.bodySmall,
                         color = colorScheme.onSurfaceVariant,
+                        modifier = Modifier.animateItem(),
                     )
                 }
             }
@@ -776,10 +860,12 @@ private fun SelectionOverviewBody(
             val upcomingArrival = liveBusState.upcomingBoardingArrival
             if ((upcomingArrival != null) && (upcomingArrival.boardingStopKey == singleStop.stopKey)) {
                 item(key = "single_stop_next_bus_${upcomingArrival.bus.vehicleId}") {
-                    UpcomingBoardingBusCard(
-                        arrival = upcomingArrival,
-                        onClick = onFocusLiveBus,
-                    )
+                    Box(modifier = Modifier.animateItem()) {
+                        UpcomingBoardingBusCard(
+                            arrival = upcomingArrival,
+                            onClick = onFocusLiveBus,
+                        )
+                    }
                 }
             }
 
@@ -788,6 +874,9 @@ private fun SelectionOverviewBody(
             } else {
                 item(key = "single_routes_header") {
                     val pinnedCount = selectionState.pinnedRouteIds.size
+                    var lastPinnedCount by remember { mutableIntStateOf(pinnedCount) }
+                    if (pinnedCount > 0) lastPinnedCount = pinnedCount
+
                     val headerLabel = if (pinnedCount > 0) {
                         "Rutas (${selectionState.singleStopRoutes.size})"
                     } else {
@@ -797,24 +886,39 @@ private fun SelectionOverviewBody(
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .animateItem(),
                     ) {
                         SectionHeader(
                             title = headerLabel,
                             modifier = Modifier.weight(1f),
                         )
 
-                        if (pinnedCount > 0) {
+                        AnimatedVisibility(
+                            visible = pinnedCount > 0,
+                            enter = fadeIn(animationSpec = tween(180)) + expandHorizontally(
+                                animationSpec = tween(220, easing = FastOutSlowInEasing),
+                                expandFrom = Alignment.End,
+                            ),
+                            exit = fadeOut(animationSpec = tween(140)) + shrinkHorizontally(
+                                animationSpec = tween(180, easing = FastOutSlowInEasing),
+                                shrinkTowards = Alignment.End,
+                            ),
+                        ) {
                             Surface(
                                 shape = CircleShape,
                                 color = colorScheme.primaryContainer,
                                 contentColor = colorScheme.onPrimaryContainer,
                                 modifier = Modifier
                                     .clip(CircleShape)
-                                    .clickable(onClick = onClearPinnedRoutes),
+                                    .clickable {
+                                        haptic.performHapticFeedback(HapticFeedbackType.ToggleOff)
+                                        onClearPinnedRoutes()
+                                    },
                             ) {
                                 Text(
-                                    text = "Ocultar ($pinnedCount)",
+                                    text = "Ocultar ($lastPinnedCount)",
                                     style = MaterialTheme.typography.labelMedium,
                                     fontWeight = FontWeight.SemiBold,
                                     maxLines = 1,
@@ -825,7 +929,16 @@ private fun SelectionOverviewBody(
 
                         if (selectionState.singleStopRoutes.isNotEmpty()) {
                             TextButton(
-                                onClick = onToggleShowAllRoutes,
+                                onClick = {
+                                    haptic.performHapticFeedback(
+                                        if (selectionState.showAllSingleStopRoutes) {
+                                            HapticFeedbackType.ToggleOff
+                                        } else {
+                                            HapticFeedbackType.ToggleOn
+                                        },
+                                    )
+                                    onToggleShowAllRoutes()
+                                },
                                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
                             ) {
                                 Icon(
@@ -860,15 +973,25 @@ private fun SelectionOverviewBody(
                         items = selectionState.singleStopRoutes,
                         key = { "route_${it.id}" },
                     ) { route ->
-                        val isDrawn = (route.id in selectionState.pinnedRouteIds) ||
-                            selectionState.showAllSingleStopRoutes
-                        SingleStopRouteRow(
-                            route = route,
-                            isSelected = isDrawn,
-                            wagonHint = route.wagonByStopKey[singleStop.stopKey],
-                            onRowClick = { onTogglePinRoute(route.id) },
-                            onPillClick = { onOpenRouteDetail(route.id) },
-                        )
+                        val isPinned = route.id in selectionState.pinnedRouteIds
+                        val isDrawn  = isPinned || selectionState.showAllSingleStopRoutes
+                        Box(modifier = Modifier.animateItem()) {
+                            SingleStopRouteRow(
+                                route = route,
+                                isSelected = isDrawn,
+                                wagonHint = route.wagonByStopKey[singleStop.stopKey],
+                                onRowClick = {
+                                    haptic.performHapticFeedback(
+                                        if (isPinned) HapticFeedbackType.ToggleOff else HapticFeedbackType.ToggleOn,
+                                    )
+                                    onTogglePinRoute(route.id)
+                                },
+                                onPillClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
+                                    onOpenRouteDetail(route.id)
+                                },
+                            )
+                        }
                     }
                 }
             }
@@ -901,8 +1024,14 @@ private fun SelectionOverviewBody(
                     transferAccentColor = transferAccentColor,
                     emptyTransferHint = "No se encontraron combinaciones con transbordo en este sentido. " +
                         "Prueba invertir el orden con ⇅.",
-                    onSelectJourney = onSelectJourney,
-                    onOpenRouteDetail = onOpenRouteDetail,
+                    onSelectJourney = { journeyId ->
+                        haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
+                        onSelectJourney(journeyId)
+                    },
+                    onOpenRouteDetail = { routeId ->
+                        haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
+                        onOpenRouteDetail(routeId)
+                    },
                 )
             }
         } else {
@@ -915,13 +1044,21 @@ private fun SelectionOverviewBody(
                 items = selectionState.singleStopRoutes,
                 key = { "pinned_only_${it.id}" },
             ) { route ->
-                SingleStopRouteRow(
-                    route = route,
-                    isSelected = true,
-                    wagonHint = null,
-                    onRowClick = { onTogglePinRoute(route.id) },
-                    onPillClick = { onOpenRouteDetail(route.id) },
-                )
+                Box(modifier = Modifier.animateItem()) {
+                    SingleStopRouteRow(
+                        route = route,
+                        isSelected = true,
+                        wagonHint = null,
+                        onRowClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.ToggleOff)
+                            onTogglePinRoute(route.id)
+                        },
+                        onPillClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
+                            onOpenRouteDetail(route.id)
+                        },
+                    )
+                }
             }
         }
     }
@@ -949,13 +1086,15 @@ private fun LazyListScope.journeyResultsSection(
             items = selectionState.directJourneys,
             key = { it.id },
         ) { journey ->
-            DirectJourneyCard(
-                journey = journey,
-                isActiveOnMap = journey.id in selectionState.activeJourneyIds,
-                isExplicitPick = journey.id in selectionState.selectedJourneyIds,
-                onCardClick = { onSelectJourney(journey.id) },
-                onPillClick = { onOpenRouteDetail(journey.legs.first().route.id) },
-            )
+            Box(modifier = Modifier.animateItem()) {
+                DirectJourneyCard(
+                    journey = journey,
+                    isActiveOnMap = journey.id in selectionState.activeJourneyIds,
+                    isExplicitPick = journey.id in selectionState.selectedJourneyIds,
+                    onCardClick = { onSelectJourney(journey.id) },
+                    onPillClick = { onOpenRouteDetail(journey.legs.first().route.id) },
+                )
+            }
         }
     }
 
@@ -975,14 +1114,16 @@ private fun LazyListScope.journeyResultsSection(
             items = selectionState.transferHubGroups,
             key = { it.id },
         ) { hubGroup ->
-            TransferHubCard(
-                group = hubGroup,
-                isActiveOnMap = hubGroup.id in selectionState.activeJourneyIds,
-                isExplicitPick = hubGroup.id in selectionState.selectedJourneyIds,
-                transferAccentColor = transferAccentColor,
-                onCardClick = { onSelectJourney(hubGroup.id) },
-                onPillClick = onOpenRouteDetail,
-            )
+            Box(modifier = Modifier.animateItem()) {
+                TransferHubCard(
+                    group = hubGroup,
+                    isActiveOnMap = hubGroup.id in selectionState.activeJourneyIds,
+                    isExplicitPick = hubGroup.id in selectionState.selectedJourneyIds,
+                    transferAccentColor = transferAccentColor,
+                    onCardClick = { onSelectJourney(hubGroup.id) },
+                    onPillClick = onOpenRouteDetail,
+                )
+            }
         }
     }
 }
