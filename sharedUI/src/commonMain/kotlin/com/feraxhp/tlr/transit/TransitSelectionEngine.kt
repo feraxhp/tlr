@@ -33,9 +33,9 @@ object TransitSelectionEngine {
     ): TransitSelectionState {
         val isReady       = routeIndex.routes.isNotEmpty()
         val selectedStops = selectedStopKeys.mapNotNull(directory::resolveStop)
-        val validPinned   = pinnedRouteIds.mapNotNull { routeIndex.routeById[it] }
+        val validPinned   = pinnedRouteIds.mapNotNull { routeIndex.resolveRoute(it) }
         val validPinIds   = validPinned.mapTo(LinkedHashSet()) { it.id }
-        val inspected     = inspectedRouteId?.let { routeIndex.routeById[it] }
+        val inspected     = inspectedRouteId?.let { routeIndex.resolveRoute(it) }
 
         if ((pointSearchInput == null) && selectedStops.isEmpty() && validPinned.isEmpty() && (inspected == null)) {
             return TransitSelectionState(isRouteIndexReady = isReady)

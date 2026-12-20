@@ -199,7 +199,7 @@ internal object ActiveJourneyBuilder {
 
         savedLegs.forEachIndexed { idx, savedLeg ->
             val routeId    = legRouteOverrides[idx] ?: savedLeg.routeId
-            val route      = routeIndex.routeById[routeId] ?: return null
+            val route      = routeIndex.resolveRoute(routeId) ?: return null
             val indexRange = route.shortestIndexRange(savedLeg.fromStopKey, savedLeg.toStopKey)
             val stopKeys   = if (indexRange != null) {
                 route.stops.subList(indexRange.first, indexRange.last + 1).map { it.stopKey }

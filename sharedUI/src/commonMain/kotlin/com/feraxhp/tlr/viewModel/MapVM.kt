@@ -1035,8 +1035,9 @@ class MapVM(
             }
             is TransitFavorite.Route -> {
                 _activeFavoriteJourneyId.value = null
+                val resolvedId = _routeIndex.value.resolveRoute(favorite.routeId)?.id ?: favorite.routeId
                 _selectionInput.value = SelectionInput(
-                    inspectedRouteId = favorite.routeId,
+                    inspectedRouteId = resolvedId,
                     isSheetDismissed = false,
                 )
             }
@@ -1348,16 +1349,7 @@ private fun searchTransitNetwork(
     val matchedRoutes = routeIndex.routes
         .asSequence()
         .mapNotNull { route ->
-            val shortNorm = normalizeSearchText(route.shortName)
-            val longNorm  = normalizeSearchText(route.longName)
-            val score = when {
-                shortNorm == normalizedQuery        -> 0
-                shortNorm.startsWith(normalizedQuery) -> 1
-                shortNorm.contains(normalizedQuery) -> 2
-                longNorm.startsWith(normalizedQuery) -> 3
-                longNorm.contains(normalizedQuery)  -> 4
-                else                                -> return@mapNotNull null
-            }
+            val score = scoreRouteSearchMatch(route, normalizedQuery) ?: return@mapNotNull null
             score to route
         }
         .sortedWith(
@@ -1428,6 +1420,43 @@ private fun searchTransitNetwork(
 }
 
 /**
+ * Scores a [TransitRoute] against an already-normalized search query across its canonical
+ * `shortName`, paired/absorbed `aliasShortNames`, and `longName`. Lower scores rank higher.
+ */
+internal fun scoreRouteSearchMatch(
+    route: TransitRoute,
+    normalizedQuery: String,
+): Int? {
+    val shortNorm = normalizeSearchText(route.shortName)
+    if (shortNorm == normalizedQuery) return 0
+
+    var bestAliasScore = Int.MAX_VALUE
+    route.aliasShortNames.forEach { alias ->
+        val aliasNorm = normalizeSearchText(alias)
+        val candidate = when {
+            aliasNorm == normalizedQuery        -> 1
+            aliasNorm.startsWith(normalizedQuery) -> 3
+            aliasNorm.contains(normalizedQuery) -> 5
+            else                                -> Int.MAX_VALUE
+        }
+        if (candidate < bestAliasScore) bestAliasScore = candidate
+    }
+    if (bestAliasScore == 1) return 1
+
+    if (shortNorm.startsWith(normalizedQuery)) return 2
+    if (bestAliasScore == 3) return 3
+    if (shortNorm.contains(normalizedQuery)) return 4
+    if (bestAliasScore == 5) return 5
+
+    val longNorm = normalizeSearchText(route.longName)
+    return when {
+        longNorm.startsWith(normalizedQuery) -> 6
+        longNorm.contains(normalizedQuery)   -> 7
+        else                                 -> null
+    }
+}
+
+/**
  * Generates a friendly neighborhood/landmark label for an arbitrary tapped map coordinate
  * using the closest known TransMilenio station or SITP stop within [POINT_LABEL_NEARBY_LIMIT].
  */
@@ -1465,6 +1494,7 @@ private fun normalizeSearchText(input: String): String {
     if (input.isEmpty()) return ""
     val sb = StringBuilder(input.length)
     for (ch in input) {
+        if (ch in '\u0300'..'\u036F') continue
         val mapped = when (ch.lowercaseChar()) {
             'á', 'à', 'ä', 'â' -> 'a'
             'é', 'è', 'ë', 'ê' -> 'e'

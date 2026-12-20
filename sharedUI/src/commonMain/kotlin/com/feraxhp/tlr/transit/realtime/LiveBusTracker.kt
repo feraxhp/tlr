@@ -76,6 +76,7 @@ data class LiveBusState(
     val bunchingCount: Int                   = 1,
     val hasBusBehind: Boolean                = false,
     val trailingBusDistanceMeters: Double?   = null,
+    val gtfsRouteId: String                  = route.id,
 )
 
 /**
@@ -143,6 +144,7 @@ private data class SnappedSample(
     val label: String,
     val licensePlate: String,
     val route: TransitRoute,
+    val gtfsRouteId: String,
     val tripId: String,
     val livery: BusLivery,
     val certainLon: Double,
@@ -234,8 +236,10 @@ class LiveBusTracker {
             if (route.id !in activeRouteIds) return@forEach
             if (!seenIds.add(raw.vehicleId)) return@forEach
 
-            val polyline   = getOrBuildPolyline(route, directory)
-            val prev       = lastSamples[raw.vehicleId]?.takeIf { it.route.id == route.id }
+            val polyline   = getOrBuildPolyline(route, raw.gtfsRouteId, directory)
+            val prev       = lastSamples[raw.vehicleId]?.takeIf {
+                (it.route.id == route.id) && (it.gtfsRouteId == raw.gtfsRouteId)
+            }
             val reportTs   = if (raw.timestampSeconds > 0L) raw.timestampSeconds else snapshot.headerTimestampSeconds
             val projection = projectOntoPolyline(raw.longitude, raw.latitude, polyline)
             val isSnapped  = (projection != null) && (projection.perpDistanceMeters <= ROAD_SNAP_TOLERANCE_METERS)
@@ -271,6 +275,7 @@ class LiveBusTracker {
                 label = raw.label,
                 licensePlate = raw.licensePlate,
                 route = route,
+                gtfsRouteId = raw.gtfsRouteId,
                 tripId = raw.tripId,
                 livery = BusLiveryResolver.resolve(route.agency, raw.label),
                 certainLon = certainLon,
@@ -332,7 +337,7 @@ class LiveBusTracker {
 
         val projectedBuses = annotateBunching(
             matchingSamples.map { sample ->
-                val polyline = getOrBuildPolyline(sample.route, directory)
+                val polyline = getOrBuildPolyline(sample.route, sample.gtfsRouteId, directory)
                 buildLiveBusState(
                     sample = sample,
                     polyline = polyline,
@@ -358,26 +363,26 @@ class LiveBusTracker {
             projectedBuses.any { it.vehicleId == id }
         }
         val upcomingBoarding = if (!boardingStopKey.isNullOrBlank() && !boardingStopName.isNullOrBlank()) {
-            findNextBoardingBus(
+            findNextBoardingBusForBus(
                 buses = projectedBuses,
                 boardingStopKey = boardingStopKey,
                 boardingStopName = boardingStopName,
-                stopAlongPositions = { route, key ->
-                    stopAlongMetersFor(route, key, directory)
+                stopAlongPositions = { bus, key ->
+                    stopAlongMetersFor(bus.route, key, directory, bus.gtfsRouteId)
                 },
             )
         } else {
             null
         }
         val approachingSegments = if (approachingTargets.isNotEmpty()) {
-            findApproachingRouteSegments(
+            findApproachingRouteSegmentsForBus(
                 buses = projectedBuses,
                 targets = approachingTargets,
-                stopAlongPositions = { route, key ->
-                    stopAlongMetersFor(route, key, directory)
+                stopAlongPositions = { bus, key ->
+                    stopAlongMetersFor(bus.route, key, directory, bus.gtfsRouteId)
                 },
-                sliceRouteCoords = { route, startMeters, endMeters ->
-                    sliceRouteCoordsFor(route, startMeters, endMeters, directory)
+                sliceRouteCoords = { bus, startMeters, endMeters ->
+                    sliceRouteCoordsFor(bus.route, startMeters, endMeters, directory, bus.gtfsRouteId)
                 },
             )
         } else {
@@ -389,7 +394,7 @@ class LiveBusTracker {
                 .asSequence()
                 .filter { it !in routesWithBuses }
                 .mapNotNull { id ->
-                    val route = routeIndex.routeById[id]
+                    val route = routeIndex.resolveRoute(id)
                     when {
                         route != null && route.shortName.isNotBlank() -> InactiveLiveRoute(
                             routeId = route.id,
@@ -437,8 +442,9 @@ class LiveBusTracker {
         route: TransitRoute,
         stopKey: String,
         directory: TransitStopDirectory,
+        gtfsRouteId: String = route.id,
     ): List<Double> {
-        val polyline = getOrBuildPolyline(route, directory)
+        val polyline = getOrBuildPolyline(route, gtfsRouteId, directory)
         return polyline.stops.mapNotNull { stop ->
             if (stop.stopKey == stopKey) stop.alongMeters else null
         }
@@ -449,8 +455,9 @@ class LiveBusTracker {
         startMeters: Double,
         endMeters: Double,
         directory: TransitStopDirectory,
+        gtfsRouteId: String = route.id,
     ): List<Pair<Double, Double>> {
-        val polyline = getOrBuildPolyline(route, directory)
+        val polyline = getOrBuildPolyline(route, gtfsRouteId, directory)
         return slicePolylineCoords(polyline, startMeters, endMeters)
     }
 
@@ -534,6 +541,7 @@ class LiveBusTracker {
             lastReportTimestampSeconds = sample.vehicleTimestampSeconds,
             predictionTrailCoords = trailCoords,
             alongRouteMeters = displayAlong,
+            gtfsRouteId = sample.gtfsRouteId,
         )
     }
 
@@ -642,16 +650,21 @@ class LiveBusTracker {
 
     private fun getOrBuildPolyline(
         route: TransitRoute,
+        gtfsRouteId: String,
         directory: TransitStopDirectory,
     ): IndexedRoutePolyline {
-        val cached = polylineCache[route.id]
+        val variant  = route.geometryForGtfsId(gtfsRouteId)
+        val cacheKey = if (variant != null) "${route.id}:$gtfsRouteId" else route.id
+        val cached   = polylineCache[cacheKey]
         if ((cached != null) && (cached.stops.isNotEmpty() || directory.locationsByKey.isEmpty())) {
             return cached
         }
 
-        val coords = decodePolyline(route.encodedPolyline)
-        val cum    = DoubleArray(coords.size)
-        var total  = 0.0
+        val encoded = variant?.encodedPolyline ?: route.encodedPolyline
+        val stops   = variant?.stops?.ifEmpty { route.stops } ?: route.stops
+        val coords  = decodePolyline(encoded)
+        val cum     = DoubleArray(coords.size)
+        var total   = 0.0
         for (i in 1 until coords.size) {
             val (lonA, latA) = coords[i - 1]
             val (lonB, latB) = coords[i]
@@ -667,8 +680,8 @@ class LiveBusTracker {
         )
 
         var lastAlong = 0.0
-        val stopProjs = ArrayList<RouteStopProjection>(route.stops.size)
-        route.stops.forEach { stop ->
+        val stopProjs = ArrayList<RouteStopProjection>(stops.size)
+        stops.forEach { stop ->
             val loc = directory.resolveLocation(stop.stopKey) ?: return@forEach
             val proj = if (coords.size >= 2) {
                 projectOntoPolyline(loc.longitude, loc.latitude, tempPoly, minAlongMeters = lastAlong)
@@ -695,7 +708,7 @@ class LiveBusTracker {
             totalLengthMeters = total,
             stops = stopProjs,
         )
-        polylineCache[route.id] = built
+        polylineCache[cacheKey] = built
         return built
     }
 

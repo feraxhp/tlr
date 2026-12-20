@@ -162,15 +162,30 @@ fun findNextBoardingBus(
     boardingStopName: String,
     stopAlongPositions: (TransitRoute, String) -> List<Double>,
 ): UpcomingBoardingArrival? {
+    return findNextBoardingBusForBus(
+        buses = buses,
+        boardingStopKey = boardingStopKey,
+        boardingStopName = boardingStopName,
+        stopAlongPositions = { bus, key -> stopAlongPositions(bus.route, key) },
+    )
+}
+
+internal fun findNextBoardingBusForBus(
+    buses: List<LiveBusState>,
+    boardingStopKey: String,
+    boardingStopName: String,
+    stopAlongPositions: (LiveBusState, String) -> List<Double>,
+): UpcomingBoardingArrival? {
     if (buses.isEmpty() || boardingStopKey.isBlank()) return null
 
     var best: UpcomingBoardingArrival? = null
 
     buses.forEach { bus ->
         if (!bus.isSnappedToRoute) return@forEach
-        if (boardingStopKey !in bus.route.stopKeySet) return@forEach
+        val hasVariantGeometry = bus.route.geometryForGtfsId(bus.gtfsRouteId) != null
+        if (!hasVariantGeometry && (boardingStopKey !in bus.route.stopKeySet)) return@forEach
 
-        val stopAlongs = stopAlongPositions(bus.route, boardingStopKey)
+        val stopAlongs = stopAlongPositions(bus, boardingStopKey)
         if (stopAlongs.isEmpty()) return@forEach
 
         val targetAlong = stopAlongs
@@ -225,6 +240,20 @@ fun findApproachingRouteSegments(
     stopAlongPositions: (TransitRoute, String) -> List<Double>,
     sliceRouteCoords: (TransitRoute, Double, Double) -> List<Pair<Double, Double>>,
 ): List<ApproachingRouteSegment> {
+    return findApproachingRouteSegmentsForBus(
+        buses = buses,
+        targets = targets,
+        stopAlongPositions = { bus, key -> stopAlongPositions(bus.route, key) },
+        sliceRouteCoords = { bus, start, end -> sliceRouteCoords(bus.route, start, end) },
+    )
+}
+
+internal fun findApproachingRouteSegmentsForBus(
+    buses: List<LiveBusState>,
+    targets: List<ApproachingLegTarget>,
+    stopAlongPositions: (LiveBusState, String) -> List<Double>,
+    sliceRouteCoords: (LiveBusState, Double, Double) -> List<Pair<Double, Double>>,
+): List<ApproachingRouteSegment> {
     if (buses.isEmpty() || targets.isEmpty()) return emptyList()
 
     val segments = ArrayList<ApproachingRouteSegment>(targets.size)
@@ -239,9 +268,10 @@ fun findApproachingRouteSegments(
         buses.forEach { bus ->
             if (!bus.isSnappedToRoute) return@forEach
             if (bus.route.id != target.routeId) return@forEach
-            if (target.stopKey !in bus.route.stopKeySet) return@forEach
+            val hasVariantGeometry = bus.route.geometryForGtfsId(bus.gtfsRouteId) != null
+            if (!hasVariantGeometry && (target.stopKey !in bus.route.stopKeySet)) return@forEach
 
-            val stopAlongs = stopAlongPositions(bus.route, target.stopKey)
+            val stopAlongs = stopAlongPositions(bus, target.stopKey)
             if (stopAlongs.isEmpty()) return@forEach
 
             val targetAlong = stopAlongs
@@ -258,7 +288,7 @@ fun findApproachingRouteSegments(
         }
 
         val chosenBus = bestBus ?: return@forEach
-        val coords    = sliceRouteCoords(chosenBus.route, chosenBus.alongRouteMeters, bestTargetAlong)
+        val coords    = sliceRouteCoords(chosenBus, chosenBus.alongRouteMeters, bestTargetAlong)
         if (coords.size >= 2) {
             segments.add(
                 ApproachingRouteSegment(

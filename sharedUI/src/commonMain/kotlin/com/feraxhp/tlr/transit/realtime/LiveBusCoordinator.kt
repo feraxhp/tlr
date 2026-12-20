@@ -544,7 +544,7 @@ class LiveBusCoordinator(
     ): Set<String> {
         val result = LinkedHashSet<String>(routeIds.size * 2)
         routeIds.forEach { id ->
-            val route = routeIndex.routeById[id] ?: return@forEach
+            val route = routeIndex.resolveRoute(id) ?: return@forEach
             result.addAll(route.gtfsRouteIds)
         }
         return result

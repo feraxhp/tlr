@@ -10,6 +10,7 @@ import kotlin.test.Test
 import com.feraxhp.tlr.ui.components.map.formatInactiveLiveRoutesLabel
 import com.feraxhp.tlr.transit.data.entities.TmStationEntity
 import com.feraxhp.tlr.transit.TransitStopDirectory
+import com.feraxhp.tlr.transit.RouteVariantGeometry
 import com.feraxhp.tlr.transit.TransitRouteIndex
 import com.feraxhp.tlr.transit.TransitRouteStop
 import com.feraxhp.tlr.transit.TransitAgency
@@ -494,6 +495,120 @@ class LiveBusTrackerTest {
             formatInactiveLiveRoutesLabel(4, listOf("A10", "B20", "C30", "D40")),
         )
         assertEquals(null, formatInactiveLiveRoutesLabel(2, emptyList()))
+    }
+
+    @Test
+    fun snapsCicloviaDetourBusOntoVariantPolylineAndUsesDetourStops() {
+        val stations = listOf(
+            tmStation(1, "Inicio",       4.6000, -74.0700),
+            tmStation(2, "Cra 7 Regular", 4.6100, -74.0700),
+            tmStation(3, "Desvio Cra 13", 4.6100, -74.0740), // ~444 m west of regular corridor
+            tmStation(4, "Destino",      4.6200, -74.0700),
+        )
+        val directory = TransitStopDirectory.build(stations, emptyList(), emptyList())
+        val regularPoly = encodePolyline(
+            listOf(
+                -74.0700 to 4.6000,
+                -74.0700 to 4.6100,
+                -74.0700 to 4.6200,
+            ),
+        )
+        val cicloviaPoly = encodePolyline(
+            listOf(
+                -74.0700 to 4.6000,
+                -74.0740 to 4.6100,
+                -74.0700 to 4.6200,
+            ),
+        )
+        val regularStops = listOf(
+            TransitRouteStop("tm:1", null),
+            TransitRouteStop("tm:2", null),
+            TransitRouteStop("tm:4", null),
+        )
+        val cicloviaStops = listOf(
+            TransitRouteStop("tm:1", null),
+            TransitRouteStop("tm:3", null),
+            TransitRouteStop("tm:4", null),
+        )
+        val route = TransitRoute(
+            id = "13179",
+            gtfsRouteIds = setOf("13179", "13821"),
+            shortName = "MK86",
+            longName = "M86 KR 7 CLL 107A || K86 Portal ElDorado",
+            agency = TransitAgency.DUAL,
+            colorHex = "#E91E63",
+            stops = regularStops,
+            encodedPolyline = regularPoly,
+            stopKeySet = regularStops.mapTo(HashSet()) { it.stopKey },
+            wagonByStopKey = emptyMap(),
+            aliasShortNames = setOf("M86", "K86"),
+            variantGeometriesByGtfsId = mapOf(
+                "13821" to RouteVariantGeometry(
+                    stops = cicloviaStops,
+                    encodedPolyline = cicloviaPoly,
+                ),
+            ),
+        )
+        val index   = TransitRouteIndex(version = "test", routes = listOf(route))
+        val tracker = LiveBusTracker()
+
+        // Bus is physically on the Ciclovía detour (~444 m off regular polyline) approaching tm:3.
+        tracker.ingestPositions(
+            snapshot = GtfsRtPositionsSnapshot(
+                headerTimestampSeconds = 1_700_000_000L,
+                fetchedAtEpochMillis = 1_700_000_000_000L,
+                vehicles = listOf(
+                    rawVehicle(
+                        vehicleId = "v-ciclo",
+                        gtfsRouteId = "13821",
+                        lon = -74.0736,
+                        lat = 4.6090,
+                        ts = 1_700_000_000L,
+                    ),
+                ),
+            ),
+            activeRouteIds = setOf("13179"),
+            routeIndex = index,
+            directory = directory,
+        )
+
+        val stateOnDetourStop = tracker.projectState(
+            activeRouteIds = setOf("13179"),
+            nowEpochMillis = 1_700_000_005_000L,
+            directory = directory,
+            isLoading = false,
+            isRefreshing = false,
+            errorMessage = null,
+            selectedVehicleId = null,
+            isCustomServer = false,
+            boardingStopKey = "tm:3",
+            boardingStopName = "Desvio Cra 13",
+            routeIndex = index,
+        )
+
+        assertEquals(1, stateOnDetourStop.buses.size)
+        val bus = stateOnDetourStop.buses.first()
+        assertTrue(bus.isSnappedToRoute)
+        assertEquals("13821", bus.gtfsRouteId)
+        assertEquals("tm:3", bus.nextStopKey)
+        assertEquals("Desvio Cra 13", bus.nextStopName)
+        assertEquals("v-ciclo", stateOnDetourStop.upcomingBoardingArrival?.bus?.vehicleId)
+
+        // Regular-only stop closed during Ciclovía should NOT falsely report the detoured bus arriving.
+        val stateOnClosedRegularStop = tracker.projectState(
+            activeRouteIds = setOf("13179"),
+            nowEpochMillis = 1_700_000_005_000L,
+            directory = directory,
+            isLoading = false,
+            isRefreshing = false,
+            errorMessage = null,
+            selectedVehicleId = null,
+            isCustomServer = false,
+            boardingStopKey = "tm:2",
+            boardingStopName = "Cra 7 Regular",
+            routeIndex = index,
+        )
+        assertEquals(null, stateOnClosedRegularStop.upcomingBoardingArrival)
     }
 
     private fun buildNorthboundCorridorFixture(): Triple<TransitStopDirectory, TransitRouteIndex, TransitRoute> {
