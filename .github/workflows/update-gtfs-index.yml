@@ -13,7 +13,11 @@ on:
         default: false
         type: boolean
   schedule:
-    - cron: '30 9 * * *' # 4:30 a. m. COT (UTC-5), shortly after TransMilenio's ~4:20 a. m. daily publish
+    # Scheduled idempotent windows (COT = UTC-5). If already up to date, each run exits in ~4 s.
+    - cron: '30 9 * * *'  # 4:30 a. m. COT — primary daily run right after ~4:20 a. m. publish
+    - cron: '30 10 * * *' # 5:30 a. m. COT — scheduled retry #1 (late publish / transient outage)
+    - cron: '30 12 * * *' # 7:30 a. m. COT — scheduled retry #2 before morning commute peak
+    - cron: '0 18 * * *'  # 1:00 p. m. COT — midday recovery & same-day hotfix check
 
 concurrency:
   group: pages
@@ -35,6 +39,9 @@ jobs:
       - name: 🗃️ Checkout code
         uses: actions/checkout@v4
 
+      - name: 🌐 Configure GitHub Pages
+        uses: actions/configure-pages@v5
+
       - name: 🔍 Check upstream GTFS manifest
         id: check
         env:
@@ -45,17 +52,42 @@ jobs:
           import json
           import os
           import re
+          import time
           import urllib.error
           import urllib.request
 
           MANIFEST_URL = "https://gtfs.transmilenio.gov.co/manifest.json"
           owner, repo_name = os.environ["REPO"].split("/", 1)
-          META_URL = f"https://{owner.lower()}.github.io/{repo_name}/meta.json"
+          cache_bust = int(time.time())
+          META_URL = f"https://{owner.lower()}.github.io/{repo_name}/meta.json?t={cache_bust}"
           force = os.environ.get("FORCE_REBUILD", "false").lower() == "true"
 
-          req = urllib.request.Request(MANIFEST_URL, headers={"User-Agent": "tlr-gtfs-updater/1.0"})
-          with urllib.request.urlopen(req, timeout=30) as resp:
-              manifest = json.loads(resp.read().decode("utf-8"))
+          def fetch_json_with_retry(url: str, attempts: int = 3, timeout: int = 25):
+              last_err = None
+              for attempt in range(1, attempts + 1):
+                  try:
+                      req = urllib.request.Request(
+                          url,
+                          headers={
+                              "User-Agent": "tlr-gtfs-updater/1.0",
+                              "Cache-Control": "no-cache",
+                          },
+                      )
+                      with urllib.request.urlopen(req, timeout=timeout) as resp:
+                          return json.loads(resp.read().decode("utf-8"))
+                  except urllib.error.HTTPError as err:
+                      if err.code == 404:
+                          raise
+                      last_err = err
+                  except Exception as err:
+                      last_err = err
+                  if attempt < attempts:
+                      wait_s = 5 * attempt
+                      print(f"Attempt {attempt}/{attempts} failed for {url}: {last_err}. Retrying in {wait_s}s...")
+                      time.sleep(wait_s)
+              raise last_err
+
+          manifest = fetch_json_with_retry(MANIFEST_URL, attempts=3, timeout=30)
 
           gtfs_entry = next(
               (f for f in manifest.get("files", []) if str(f.get("file_name", "")).lower() == "gtfs.zip"),
@@ -72,9 +104,7 @@ jobs:
 
           current_meta = None
           try:
-              meta_req = urllib.request.Request(META_URL, headers={"User-Agent": "tlr-gtfs-updater/1.0"})
-              with urllib.request.urlopen(meta_req, timeout=20) as resp:
-                  current_meta = json.loads(resp.read().decode("utf-8"))
+              current_meta = fetch_json_with_retry(META_URL, attempts=2, timeout=20)
           except urllib.error.HTTPError as err:
               if err.code != 404:
                   print(f"Warning: failed to read published meta.json (HTTP {err.code}), rebuilding.")
@@ -89,7 +119,7 @@ jobs:
           needs_update = force or (not unchanged)
 
           print(f"Upstream version={version} last_modified={last_modified}")
-          print(f"Published meta ({META_URL})={current_meta}")
+          print(f"Published meta={current_meta}")
           print(f"needs_update={needs_update} (force={force})")
 
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
@@ -101,7 +131,12 @@ jobs:
       - name: ⬇️ Download TransMilenio GTFS
         if: steps.check.outputs.needs_update == 'true'
         run: |
-          curl -fsSL --retry 3 --retry-delay 5 \
+          curl -fsSL \
+            --retry 4 \
+            --retry-delay 5 \
+            --retry-all-errors \
+            --connect-timeout 20 \
+            --max-time 180 \
             "https://gtfs.transmilenio.gov.co/GTFS.zip" \
             -o /tmp/GTFS.zip
           ls -lh /tmp/GTFS.zip

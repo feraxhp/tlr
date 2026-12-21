@@ -37,12 +37,14 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.TextButton
@@ -77,6 +79,8 @@ import com.feraxhp.tlr.transit.realtime.OFFICIAL_GTFS_RT_BASE_URL
 import com.feraxhp.tlr.transit.realtime.TransitRealtimeConfig
 import com.feraxhp.tlr.map.style.MapVisualSettings
 import com.feraxhp.tlr.viewModel.TransitCacheSummary
+import com.feraxhp.tlr.transit.sync.GtfsSyncInfo
+import com.feraxhp.tlr.transit.sync.GtfsSyncStatus
 import com.feraxhp.tlr.transit.TransitSyncState
 
 
@@ -96,6 +100,7 @@ fun SettingDetailOverlay(
     realtimeConfig: TransitRealtimeConfig,
     cacheSummary: TransitCacheSummary,
     syncState: TransitSyncState,
+    gtfsSyncInfo: GtfsSyncInfo,
     onDismiss: () -> Unit,
     onUpdateMapSettings: ((MapVisualSettings) -> MapVisualSettings) -> Unit,
     onResetMapSettings: () -> Unit,
@@ -105,6 +110,8 @@ fun SettingDetailOverlay(
     onResetOfficialServer: () -> Unit,
     onCheckUpdates: () -> Unit,
     onForceRedownload: () -> Unit,
+    onForceGtfsSync: () -> Unit,
+    onClearGtfsCache: () -> Unit,
     modifier: Modifier = Modifier,
     onDismissProgressChanged: (Float) -> Unit = {},
 ) {
@@ -221,6 +228,7 @@ fun SettingDetailOverlay(
                         realtimeConfig = realtimeConfig,
                         cacheSummary = cacheSummary,
                         syncState = syncState,
+                        gtfsSyncInfo = gtfsSyncInfo,
                         draftUrl = draftUrl,
                         draftFiltering = draftFiltering,
                         onDraftUrlChange = { draftUrl = it },
@@ -252,6 +260,8 @@ fun SettingDetailOverlay(
                             onForceRedownload()
                             onDismiss()
                         },
+                        onForceGtfsSync = onForceGtfsSync,
+                        onClearGtfsCache = onClearGtfsCache,
                     )
                 }
             }
@@ -266,6 +276,7 @@ private fun SettingDetailCard(
     realtimeConfig: TransitRealtimeConfig,
     cacheSummary: TransitCacheSummary,
     syncState: TransitSyncState,
+    gtfsSyncInfo: GtfsSyncInfo,
     draftUrl: String,
     draftFiltering: Boolean,
     onDraftUrlChange: (String) -> Unit,
@@ -279,6 +290,8 @@ private fun SettingDetailCard(
     onResetOfficialServer: () -> Unit,
     onCheckUpdates: () -> Unit,
     onForceRedownload: () -> Unit,
+    onForceGtfsSync: () -> Unit,
+    onClearGtfsCache: () -> Unit,
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val haptic      = LocalHapticFeedback.current
@@ -336,6 +349,13 @@ private fun SettingDetailCard(
                     TransitDataLivePreview(
                         summary = cacheSummary,
                         syncState = syncState,
+                    )
+                }
+
+                SettingDetailItem.GtfsRoutesIndex -> {
+                    GtfsRoutesLivePreview(
+                        summary = cacheSummary,
+                        gtfsSyncInfo = gtfsSyncInfo,
                     )
                 }
             }
@@ -557,6 +577,47 @@ private fun SettingDetailCard(
                     )
                     Spacer(Modifier.width(8.dp))
                     Text("Buscar actualizaciones")
+                }
+
+                SettingDetailItem.GtfsRoutesIndex -> {
+                    val isGtfsSyncing = gtfsSyncInfo.status is GtfsSyncStatus.Syncing
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
+                                onClearGtfsCache()
+                            },
+                            enabled = gtfsSyncInfo.hasCachedFiles && !isGtfsSyncing,
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.DeleteSweep,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text("Limpiar caché")
+                        }
+                        Button(
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.Confirm)
+                                onForceGtfsSync()
+                            },
+                            enabled = !isGtfsSyncing,
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Refresh,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text("Forzar")
+                        }
+                    }
                 }
 
                 SettingDetailItem.ForceTransitRedownload -> Row(

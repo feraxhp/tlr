@@ -30,8 +30,11 @@ import androidx.compose.material.icons.rounded.Dns
 import androidx.compose.material.icons.rounded.PedalBike
 import androidx.compose.material.icons.rounded.Route
 import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.Train
+import androidx.compose.material.icons.rounded.Update
+import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -69,6 +72,9 @@ import com.feraxhp.tlr.map.style.TransitOverlayConfig
 import com.feraxhp.tlr.map.style.MapVisualSettings
 import com.feraxhp.tlr.map.style.TransitZoneColors
 import com.feraxhp.tlr.viewModel.TransitCacheSummary
+import com.feraxhp.tlr.transit.sync.GtfsIndexSource
+import com.feraxhp.tlr.transit.sync.GtfsSyncInfo
+import com.feraxhp.tlr.transit.sync.GtfsSyncStatus
 import com.feraxhp.tlr.transit.TransitSyncState
 import com.feraxhp.tlr.map.MaterialMapStyle
 
@@ -848,4 +854,112 @@ private fun CacheMetricTile(
             )
         }
     }
+}
+
+/**
+ * Live preview card displaying the active GTFS route index version, update source
+ * (bundled, GitHub Pages, or ~13 KB partial patch), and current sync status.
+ */
+@Composable
+fun GtfsRoutesLivePreview(
+    summary: TransitCacheSummary,
+    gtfsSyncInfo: GtfsSyncInfo,
+    modifier: Modifier = Modifier,
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    val status      = gtfsSyncInfo.status
+    val isSyncing   = status is GtfsSyncStatus.Syncing
+    val isWarning   = status is GtfsSyncStatus.OutdatedWarning
+
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(20.dp),
+        color = colorScheme.surfaceContainerHighest.copy(alpha = 0.65f),
+        border = BorderStroke(1.dp, colorScheme.outlineVariant.copy(alpha = 0.45f)),
+    ) {
+        Column(
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier.padding(14.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                when {
+                    isSyncing -> CircularProgressIndicator(
+                        strokeWidth = 2.dp,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    isWarning -> Icon(
+                        imageVector = Icons.Rounded.WarningAmber,
+                        contentDescription = null,
+                        tint = colorScheme.error,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    else -> Icon(
+                        imageVector = Icons.Rounded.CloudDone,
+                        contentDescription = null,
+                        tint = colorScheme.primary,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+                Text(
+                    text = when (status) {
+                        GtfsSyncStatus.Syncing            -> "Actualizando índice GTFS…"
+                        is GtfsSyncStatus.OutdatedWarning -> "Rutas posiblemente desactualizadas"
+                        is GtfsSyncStatus.UpToDate        -> "Índice de rutas actualizado"
+                        GtfsSyncStatus.Idle               -> "Índice de rutas listo"
+                    },
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    color = colorScheme.onSurface,
+                )
+            }
+
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                CacheMetricTile(
+                    icon = Icons.Rounded.Update,
+                    value = formatGtfsVersionShort(gtfsSyncInfo.version),
+                    label = "Versión",
+                    modifier = Modifier.weight(1f),
+                )
+                CacheMetricTile(
+                    icon = Icons.Rounded.Storage,
+                    value = gtfsSourceShortLabel(gtfsSyncInfo.source),
+                    label = "Fuente",
+                    modifier = Modifier.weight(1f),
+                )
+                CacheMetricTile(
+                    icon = Icons.Rounded.Route,
+                    value = "${summary.routesCount}",
+                    label = "Rutas",
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        }
+    }
+}
+
+internal fun formatGtfsVersionShort(version: String): String {
+    val digits = version.filter { it.isDigit() }
+    return if (digits.length >= 8) {
+        "${digits.substring(0, 4)}-${digits.substring(4, 6)}-${digits.substring(6, 8)}"
+    } else {
+        version.ifBlank { "—" }
+    }
+}
+
+internal fun gtfsSourceShortLabel(source: GtfsIndexSource): String = when (source) {
+    GtfsIndexSource.BUNDLED       -> "Incluido"
+    GtfsIndexSource.REMOTE_FULL   -> "Pages"
+    GtfsIndexSource.PARTIAL_PATCH -> "Parche"
+}
+
+internal fun gtfsSourceFullLabel(source: GtfsIndexSource): String = when (source) {
+    GtfsIndexSource.BUNDLED       -> "Incluido en la app"
+    GtfsIndexSource.REMOTE_FULL   -> "GitHub Pages"
+    GtfsIndexSource.PARTIAL_PATCH -> "Parche ligero (~13 KB)"
 }

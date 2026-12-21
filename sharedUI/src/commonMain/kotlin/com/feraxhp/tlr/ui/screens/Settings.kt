@@ -88,8 +88,11 @@ import com.feraxhp.tlr.ui.components.settings.SettingDetailOverlay
 import com.feraxhp.tlr.ui.components.settings.SettingsTopAppBar
 import com.feraxhp.tlr.ui.components.settings.CreditsBottomSheet
 import com.feraxhp.tlr.ui.components.settings.SettingDetailItem
+import com.feraxhp.tlr.ui.components.settings.formatGtfsVersionShort
 import com.feraxhp.tlr.ui.components.settings.formatPercent
 import com.feraxhp.tlr.ui.components.settings.formatZoom
+import com.feraxhp.tlr.ui.components.settings.gtfsSourceFullLabel
+import com.feraxhp.tlr.transit.sync.GtfsSyncStatus
 import com.feraxhp.tlr.transit.TransitSyncState
 import com.feraxhp.tlr.navigation.Screens
 import com.feraxhp.tlr.viewModel.LocalMapVM
@@ -120,6 +123,7 @@ fun SettingsScreen(
     val realtimeConfig by mapVM.realtimeConfig.collectAsStateWithLifecycle()
     val cacheSummary   by mapVM.transitCacheSummary.collectAsStateWithLifecycle()
     val syncState      by mapVM.syncState.collectAsStateWithLifecycle()
+    val gtfsSyncInfo   by mapVM.gtfsSyncInfo.collectAsStateWithLifecycle()
 
     var inspectedItem          by remember { mutableStateOf<SettingDetailItem?>(null) }
     var showCreditsSheet       by remember { mutableStateOf(false) }
@@ -148,7 +152,9 @@ fun SettingsScreen(
         inspectedItem = item
     }
 
-    val isSyncing = (syncState == TransitSyncState.Checking) || (syncState == TransitSyncState.Downloading)
+    val isSyncing     = (syncState == TransitSyncState.Checking) || (syncState == TransitSyncState.Downloading)
+    val isGtfsSyncing = gtfsSyncInfo.status is GtfsSyncStatus.Syncing
+    val isAnySyncing  = isSyncing || isGtfsSyncing
     val customHostLabel = if (realtimeConfig.isCustomServer) {
         realtimeConfig.normalizedBaseUrl
             .removePrefix("https://")
@@ -167,6 +173,13 @@ fun SettingsScreen(
         } else {
             "Sin datos locales todavía"
         }
+    }
+
+    val gtfsVersionLabel = formatGtfsVersionShort(gtfsSyncInfo.version)
+    val gtfsSubtitle = when (gtfsSyncInfo.status) {
+        GtfsSyncStatus.Syncing            -> "Actualizando rutas GTFS…"
+        is GtfsSyncStatus.OutdatedWarning -> "$gtfsVersionLabel · Posiblemente desactualizado"
+        else                              -> "$gtfsVersionLabel · ${gtfsSourceFullLabel(gtfsSyncInfo.source)}"
     }
 
     Box(
@@ -363,10 +376,10 @@ fun SettingsScreen(
                             title = SettingDetailItem.TransitCacheStatus.title,
                             subtitle = cacheSubtitle,
                             icon = Icons.Rounded.CloudDone,
-                            shape = settingsGroupShape(0, 2),
+                            shape = settingsGroupShape(0, 3),
                             busy = isSyncing,
                             onClick = {
-                                if (!isSyncing) {
+                                if (!isAnySyncing) {
                                     haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
                                     mapVM.checkTransitUpdates()
                                 }
@@ -374,11 +387,20 @@ fun SettingsScreen(
                             onLongPress = { openInspector(SettingDetailItem.TransitCacheStatus, fromLongPress = true) },
                         )
                         SettingsActionRow(
+                            title = SettingDetailItem.GtfsRoutesIndex.title,
+                            subtitle = gtfsSubtitle,
+                            icon = Icons.Rounded.Route,
+                            shape = settingsGroupShape(1, 3),
+                            busy = isGtfsSyncing,
+                            onClick = { openInspector(SettingDetailItem.GtfsRoutesIndex, fromLongPress = false) },
+                            onLongPress = { openInspector(SettingDetailItem.GtfsRoutesIndex, fromLongPress = true) },
+                        )
+                        SettingsActionRow(
                             title = SettingDetailItem.ForceTransitRedownload.title,
-                            subtitle = "Descarga completa desde Datos Abiertos Bogotá",
+                            subtitle = "Descarga completa de estaciones, paraderos y rutas",
                             icon = Icons.Rounded.CloudDownload,
-                            shape = settingsGroupShape(1, 2),
-                            enabled = !isSyncing,
+                            shape = settingsGroupShape(2, 3),
+                            enabled = !isAnySyncing,
                             onClick = { openInspector(SettingDetailItem.ForceTransitRedownload, fromLongPress = false) },
                             onLongPress = { openInspector(SettingDetailItem.ForceTransitRedownload, fromLongPress = true) },
                         )
@@ -404,6 +426,7 @@ fun SettingsScreen(
             realtimeConfig = realtimeConfig,
             cacheSummary = cacheSummary,
             syncState = syncState,
+            gtfsSyncInfo = gtfsSyncInfo,
             onDismiss = { inspectedItem = null },
             onUpdateMapSettings = mapVM::updateMapVisualSettings,
             onResetMapSettings = mapVM::resetMapVisualSettings,
@@ -413,6 +436,8 @@ fun SettingsScreen(
             onResetOfficialServer = mapVM::resetRealtimeServerToOfficial,
             onCheckUpdates = mapVM::checkTransitUpdates,
             onForceRedownload = mapVM::forceRefresh,
+            onForceGtfsSync = mapVM::retryGtfsSync,
+            onClearGtfsCache = mapVM::clearGtfsCache,
             onDismissProgressChanged = { detailDismissProgress = it },
         )
 

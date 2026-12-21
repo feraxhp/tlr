@@ -14,6 +14,7 @@ import java.io.File
 class AndroidGtfsCacheStorage(context: Context) : GtfsCacheStorage {
     private val cacheDir  = File(context.applicationContext.filesDir, CACHE_DIR_NAME)
     private val indexFile = File(cacheDir, INDEX_FILE_NAME)
+    private val metaFile  = File(cacheDir, META_FILE_NAME)
     private val patchFile = File(cacheDir, PATCH_FILE_NAME)
 
     override fun readCachedIndexJson(): String? = readSafely(indexFile)
@@ -22,15 +23,25 @@ class AndroidGtfsCacheStorage(context: Context) : GtfsCacheStorage {
         writeAtomically(indexFile, rawJson)
     }
 
+    override fun readCachedMetaJson(): String? = readSafely(metaFile)
+
+    override fun writeCachedMetaJson(rawJson: String) {
+        writeAtomically(metaFile, rawJson)
+    }
+
     override fun readCachedPatchJson(): String? = readSafely(patchFile)
 
     override fun writeCachedPatchJson(rawJson: String) {
         writeAtomically(patchFile, rawJson)
     }
 
+    override fun hasCachedData(): Boolean =
+        (indexFile.exists() && indexFile.isFile) || (patchFile.exists() && patchFile.isFile)
+
     override fun clearAll() {
         runCatching {
             indexFile.delete()
+            metaFile.delete()
             patchFile.delete()
         }.onFailure { err ->
             Logger.withTag(TAG).w(err) { "Failed to clear GTFS cache files" }
@@ -66,6 +77,7 @@ class AndroidGtfsCacheStorage(context: Context) : GtfsCacheStorage {
         private const val TAG             = "AndroidGtfsCacheStorage"
         private const val CACHE_DIR_NAME  = "gtfs_cache"
         private const val INDEX_FILE_NAME = "transit_gtfs_index_cache.json"
+        private const val META_FILE_NAME  = "transit_gtfs_meta_cache.json"
         private const val PATCH_FILE_NAME = "transit_gtfs_patch_cache.json"
     }
 }

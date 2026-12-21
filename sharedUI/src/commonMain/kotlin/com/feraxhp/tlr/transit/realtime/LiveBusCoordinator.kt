@@ -173,6 +173,24 @@ class LiveBusCoordinator(
         }
     }
 
+    /**
+     * Clears cached HTTP validators and triggers an immediate live-bus refresh whenever the
+     * underlying [TransitRouteIndex] is hot-swapped (e.g., after a GitHub Pages full update
+     * or a ~13 KB partial GTFS `route_id` patch), so newly aliased buses appear immediately.
+     */
+    fun onRouteIndexUpdated() {
+        lastPositionsLength   = null
+        lastPositionsEtag     = null
+        lastTripUpdatesLength = null
+        lastTripUpdatesEtag   = null
+        consecutiveHeadSkips  = 0
+
+        val routeIds = trackedRouteIdsFlow.value
+        if (routeIds.isNotEmpty() && _isForeground.value && !_isUserPaused.value) {
+            _manualRefreshSeq.value = _manualRefreshSeq.value + 1L
+        }
+    }
+
     fun close() {
         stopLoops()
         api.close()

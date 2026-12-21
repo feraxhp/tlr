@@ -139,6 +139,8 @@ import com.feraxhp.tlr.transit.SelectionCameraBounds
 import com.feraxhp.tlr.transit.InspectedRouteStop
 import com.feraxhp.tlr.transit.ActiveJourneyStop
 import com.feraxhp.tlr.map.location.UserLocation
+import com.feraxhp.tlr.transit.sync.GtfsSyncStatus
+import com.feraxhp.tlr.transit.TransitSyncState
 import com.feraxhp.tlr.transit.CicloviaOverride
 import com.feraxhp.tlr.transit.PointSearchRole
 import com.feraxhp.tlr.viewModel.LocalMapVM
@@ -304,6 +306,24 @@ fun MapScreen(
     // Publish live precise coordinates to MapVM so empty search ranks nearby stations.
     LaunchedEffect(locationController.location) {
         mapVM.updateUserLocation(locationController.location)
+    }
+
+    // Automatically re-verify transit & GTFS updates when connectivity recovers after being offline.
+    var wasOffline by remember { mutableStateOf(!isOnline) }
+    LaunchedEffect(isOnline) {
+        if (!isOnline) {
+            wasOffline = true
+        } else if (wasOffline) {
+            wasOffline = false
+            val needsTransitRetry = syncState is TransitSyncState.Error
+            val needsGtfsRetry    = (gtfsSyncStatus is GtfsSyncStatus.OutdatedWarning) ||
+                (gtfsSyncStatus is GtfsSyncStatus.Idle)
+            if (needsTransitRetry) {
+                mapVM.checkTransitUpdates()
+            } else if (needsGtfsRetry) {
+                mapVM.retryGtfsSync()
+            }
+        }
     }
 
     val userLocationGeoJson = remember(locationController.location) {

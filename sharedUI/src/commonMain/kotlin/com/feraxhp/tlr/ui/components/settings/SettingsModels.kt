@@ -81,9 +81,14 @@ enum class SettingDetailItem(
         description = "Datos locales de estaciones, vagones, troncales, paraderos SITP y rutas que permiten explorar el mapa sin conexión a internet.",
         sectionLabel = "Datos del sistema",
     ),
+    GtfsRoutesIndex(
+        title = "Índice de rutas GTFS",
+        description = "Actualiza rutas, paradas, horarios y códigos de buses en vivo desde GitHub Pages con respaldo ligero (~13 KB) directo desde TransMilenio.",
+        sectionLabel = "Datos del sistema",
+    ),
     ForceTransitRedownload(
         title = "Forzar descarga completa",
-        description = "Vuelve a descargar toda la cartografía oficial de TransMilenio y SITP ignorando el estado actual de la caché local.",
+        description = "Vuelve a descargar toda la cartografía oficial de TransMilenio, paraderos SITP y el índice de rutas GTFS ignorando la caché local.",
         sectionLabel = "Datos del sistema",
     ),
 }

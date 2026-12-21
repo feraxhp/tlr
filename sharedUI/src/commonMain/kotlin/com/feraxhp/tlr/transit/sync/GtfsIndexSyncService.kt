@@ -13,10 +13,15 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
+import androidx.compose.runtime.Immutable
+
 import co.touchlab.kermit.Logger
 import io.ktor.client.HttpClient
 import io.ktor.client.request.get
+import io.ktor.client.request.header
+import io.ktor.client.request.parameter
 import io.ktor.client.statement.bodyAsText
+import io.ktor.http.HttpHeaders
 import io.ktor.http.isSuccess
 
 import com.feraxhp.tlr.transit.BogotaTransitCalendar
@@ -62,6 +67,17 @@ sealed interface GtfsSyncStatus {
     ) : GtfsSyncStatus
 }
 
+/**
+ * UI-ready summary of the active GTFS route catalog, exposed to Settings and Map chrome.
+ */
+@Immutable
+data class GtfsSyncInfo(
+    val version: String          = "",
+    val source: GtfsIndexSource  = GtfsIndexSource.BUNDLED,
+    val hasCachedFiles: Boolean  = false,
+    val status: GtfsSyncStatus   = GtfsSyncStatus.Idle,
+)
+
 @Serializable
 data class GtfsPublishedMeta(
     val schemaVersion: Int = 1,
@@ -90,8 +106,8 @@ data class GtfsSyncOutcome(
 )
 
 interface GtfsRemoteClient {
-    suspend fun fetchPublishedMeta(): GtfsPublishedMeta
-    suspend fun fetchPublishedIndexJson(): String
+    suspend fun fetchPublishedMeta(bypassCache: Boolean = false): GtfsPublishedMeta
+    suspend fun fetchPublishedIndexJson(bypassCache: Boolean = false): String
     suspend fun fetchUpstreamManifest(): GtfsUpstreamManifestInfo
     suspend fun fetchPartialZipEntries(maxBytes: Long = DEFAULT_PARTIAL_ZIP_MAX_BYTES): GtfsPartialZipEntries
 }
@@ -111,6 +127,7 @@ private data class UpstreamManifestFileDto(
  * Default Ktor + partial-ZIP [GtfsRemoteClient] querying GitHub Pages first and falling back
  * to TransMilenio's official `manifest.json` + streaming head of `GTFS.zip`.
  */
+@OptIn(ExperimentalTime::class)
 class KtorGtfsRemoteClient(
     httpClientFactory: () -> HttpClient = ::createTransitHttpClient,
     private val partialZipFetcher: GtfsPartialZipFetcher = GtfsPartialZipFetcher { url, maxBytes ->
@@ -120,12 +137,18 @@ class KtorGtfsRemoteClient(
     private val pagesIndexUrl: String = GTFS_PAGES_INDEX_URL,
     private val upstreamManifestUrl: String = GTFS_UPSTREAM_MANIFEST_URL,
     private val upstreamZipUrl: String = GTFS_UPSTREAM_ZIP_URL,
+    private val nowMillisProvider: () -> Long = { Clock.System.now().toEpochMilliseconds() },
 ) : GtfsRemoteClient {
     private val httpClientLazy = lazy(httpClientFactory)
     private val httpClient: HttpClient get() = httpClientLazy.value
 
-    override suspend fun fetchPublishedMeta(): GtfsPublishedMeta {
-        val response = httpClient.get(pagesMetaUrl)
+    override suspend fun fetchPublishedMeta(bypassCache: Boolean): GtfsPublishedMeta {
+        val response = httpClient.get(pagesMetaUrl) {
+            header(HttpHeaders.CacheControl, "no-cache")
+            if (bypassCache) {
+                parameter("t", nowMillisProvider())
+            }
+        }
         if (!response.status.isSuccess()) {
             error("GitHub Pages meta.json returned HTTP ${response.status.value}")
         }
@@ -136,8 +159,13 @@ class KtorGtfsRemoteClient(
         return meta
     }
 
-    override suspend fun fetchPublishedIndexJson(): String {
-        val response = httpClient.get(pagesIndexUrl)
+    override suspend fun fetchPublishedIndexJson(bypassCache: Boolean): String {
+        val response = httpClient.get(pagesIndexUrl) {
+            if (bypassCache) {
+                header(HttpHeaders.CacheControl, "no-cache")
+                parameter("t", nowMillisProvider())
+            }
+        }
         if (!response.status.isSuccess()) {
             error("GitHub Pages transit_gtfs_index.json returned HTTP ${response.status.value}")
         }
@@ -145,7 +173,9 @@ class KtorGtfsRemoteClient(
     }
 
     override suspend fun fetchUpstreamManifest(): GtfsUpstreamManifestInfo {
-        val response = httpClient.get(upstreamManifestUrl)
+        val response = httpClient.get(upstreamManifestUrl) {
+            header(HttpHeaders.CacheControl, "no-cache")
+        }
         if (!response.status.isSuccess()) {
             error("Upstream TransMilenio manifest.json returned HTTP ${response.status.value}")
         }
@@ -173,11 +203,12 @@ class KtorGtfsRemoteClient(
  * Coordinates the 3-tier resilient GTFS route index synchronization:
  *
  * 1. **Tier 1 (GitHub Pages full snapshot):** Fetches lightweight `meta.json` (~300 B) and,
- *    when newer, downloads the prebuilt `transit_gtfs_index.json` (~400 KB gzipped) with full
- *    geometries, stops, schedules, and holidays.
+ *    when newer (including same-day `gtfsLastModified` hotfixes) or forced, downloads the
+ *    prebuilt `transit_gtfs_index.json` (~400 KB gzipped) with full geometries, stops,
+ *    schedules, and holidays.
  * 2. **Tier 2 (Direct ~13 KB partial ZIP fallback):** Triggered when Tier 1 is unreachable or
  *    stale relative to today's Bogotá date. Checks TransMilenio's `manifest.json` (~1 KB) and,
- *    if upstream published a newer `GTFS.zip`, streams only `calendar_dates.txt` + `routes.txt`
+ *    when upstream is newer (or forced), streams only `calendar_dates.txt` + `routes.txt`
  *    (strictly capped at 512 KB, typically ~13 KB) and dynamically aliases rotated `route_id`s
  *    onto matching canonical routes.
  * 3. **Tier 3 (Outdated warning):** If both Tier 1 and Tier 2 fail, emits
@@ -200,25 +231,42 @@ class GtfsIndexSyncService(
     private val _status = MutableStateFlow<GtfsSyncStatus>(GtfsSyncStatus.Idle)
     val status: StateFlow<GtfsSyncStatus> = _status.asStateFlow()
 
+    private val _syncInfo = MutableStateFlow(GtfsSyncInfo())
+    val syncInfo: StateFlow<GtfsSyncInfo> = _syncInfo.asStateFlow()
+
+    private var activeVersion: String         = ""
     private var activeSource: GtfsIndexSource = GtfsIndexSource.BUNDLED
+    private var activeLastModified: String    = ""
     private var lastVerifiedEpochMs: Long     = 0L
 
     /**
      * Loads the freshest locally available GTFS route index without touching the network:
-     * picks the newer of the bundled snapshot vs. cached remote full index, then overlays
-     * any newer cached partial `route_id` patch on top.
+     * picks the newer (or same-day cached) remote full index over the bundled snapshot, then
+     * overlays any newer cached partial `route_id` patch on top.
      */
     suspend fun loadInitialIndex(): GtfsLoadResult {
         val bundled = bundledLoader()
         var best    = bundled
         var source  = GtfsIndexSource.BUNDLED
+        var lastMod = ""
+
+        val cachedMeta = cacheStorage.readCachedMetaJson()?.let { raw ->
+            runCatching { syncJson.decodeFromString<GtfsPublishedMeta>(raw) }.getOrNull()
+        }
 
         cacheStorage.readCachedIndexJson()?.let { cachedRaw ->
             runCatching { parseTransitRouteIndexJson(cachedRaw) }
                 .onSuccess { cached ->
-                    if ((cached.routes.size >= minValidFullRoutes) && isGtfsVersionNewer(cached.version, best.version)) {
-                        best   = cached
-                        source = GtfsIndexSource.REMOTE_FULL
+                    val usable = cached.routes.size >= minValidFullRoutes
+                    val isSameOrNewer = isGtfsVersionNewer(cached.version, best.version) ||
+                        (
+                            (extractComparableVersionNumber(cached.version) != null) &&
+                                (extractComparableVersionNumber(cached.version) == extractComparableVersionNumber(best.version))
+                            )
+                    if (usable && isSameOrNewer) {
+                        best    = cached
+                        source  = GtfsIndexSource.REMOTE_FULL
+                        lastMod = cachedMeta?.takeIf { it.version == cached.version }?.gtfsLastModified.orEmpty()
                         logger.i { "Loaded cached remote GTFS index v${cached.version} (${cached.routes.size} routes)" }
                     }
                 }
@@ -230,10 +278,18 @@ class GtfsIndexSyncService(
         cacheStorage.readCachedPatchJson()?.let { cachedPatchRaw ->
             runCatching { syncJson.decodeFromString<GtfsRouteIdPatch>(cachedPatchRaw) }
                 .onSuccess { patch ->
-                    if ((patch.routes.size >= minValidPatchRoutes) && isGtfsVersionNewer(patch.version, best.version)) {
+                    val usable = patch.routes.size >= minValidPatchRoutes
+                    val shouldApply = isRemoteFresher(
+                        remoteVersion = patch.version,
+                        remoteLastModified = patch.gtfsLastModified,
+                        activeVersion = best.version,
+                        activeLastModified = lastMod,
+                    )
+                    if (usable && shouldApply) {
                         val applied = best.applyRouteIdPatch(patch)
-                        best   = applied.index
-                        source = GtfsIndexSource.PARTIAL_PATCH
+                        best    = applied.index
+                        source  = GtfsIndexSource.PARTIAL_PATCH
+                        lastMod = patch.gtfsLastModified.ifBlank { lastMod }
                         logger.i {
                             "Applied cached partial GTFS patch v${patch.version} " +
                                 "(+${applied.addedRouteIdsCount} route IDs, +${applied.updatedHolidaysCount} holidays)"
@@ -245,13 +301,20 @@ class GtfsIndexSyncService(
                 }
         }
 
-        activeSource = source
+        activeVersion      = best.version
+        activeSource       = source
+        activeLastModified = lastMod
+        publishState(_status.value)
         return GtfsLoadResult(index = best, source = source)
     }
 
     /**
      * Runs the 3-tier synchronization check against [currentIndex] and returns the resulting
      * [TransitRouteIndex] plus updated [GtfsSyncStatus].
+     *
+     * When [force] is `true`, bypasses local throttle and CDN cache and re-downloads from
+     * GitHub Pages (or streams the ~13 KB partial ZIP fallback) even when the upstream date
+     * matches the active `YYYYMMDD` version.
      */
     suspend fun syncIfNeeded(
         currentIndex: TransitRouteIndex,
@@ -261,15 +324,15 @@ class GtfsIndexSyncService(
         val todayVersion = formatLocalDateVersion(bogotaTodayProvider())
 
         if (!force && (lastVerifiedEpochMs > 0L)) {
-            val elapsedMs = nowMs - lastVerifiedEpochMs
+            val elapsedMs      = nowMs - lastVerifiedEpochMs
             val isCurrentToday = !isGtfsVersionNewer(todayVersion, currentIndex.version)
-            val throttleMs = if (isCurrentToday) SYNC_THROTTLE_UP_TO_DATE_MS else SYNC_THROTTLE_STALE_RETRY_MS
+            val throttleMs     = if (isCurrentToday) SYNC_THROTTLE_UP_TO_DATE_MS else SYNC_THROTTLE_STALE_RETRY_MS
             if ((elapsedMs >= 0L) && (elapsedMs < throttleMs)) {
                 val upToDate = GtfsSyncStatus.UpToDate(
                     version = currentIndex.version,
                     source = activeSource,
                 )
-                _status.value = upToDate
+                publishState(upToDate)
                 return@withLock GtfsSyncOutcome(
                     index = currentIndex,
                     updated = false,
@@ -278,11 +341,13 @@ class GtfsIndexSyncService(
             }
         }
 
-        _status.value = GtfsSyncStatus.Syncing
+        activeVersion = currentIndex.version
+        publishState(GtfsSyncStatus.Syncing)
 
-        var workingIndex  = currentIndex
-        var workingSource = activeSource
-        var didUpdate     = false
+        var workingIndex   = currentIndex
+        var workingSource  = activeSource
+        var workingLastMod = activeLastModified
+        var didUpdate      = false
 
         // --- Tier 1: GitHub Pages prebuilt full index ---
         var tier1Reachable = false
@@ -290,20 +355,29 @@ class GtfsIndexSyncService(
         var tier1Error: String? = null
 
         val tier1Result = runCatching {
-            val meta = remoteClient.fetchPublishedMeta()
-            if (isGtfsVersionNewer(meta.version, workingIndex.version)) {
-                val rawJson = remoteClient.fetchPublishedIndexJson()
+            val meta = remoteClient.fetchPublishedMeta(bypassCache = force)
+            val isFresher = isRemoteFresher(
+                remoteVersion = meta.version,
+                remoteLastModified = meta.gtfsLastModified,
+                activeVersion = workingIndex.version,
+                activeLastModified = workingLastMod,
+            )
+            val isNotOlder = !isGtfsVersionNewer(workingIndex.version, meta.version)
+            if (isFresher || (force && isNotOlder)) {
+                val rawJson = remoteClient.fetchPublishedIndexJson(bypassCache = force)
                 val parsed  = parseTransitRouteIndexJson(rawJson)
                 if (parsed.routes.size < minValidFullRoutes) {
                     error("Published GTFS index failed sanity check (${parsed.routes.size} routes)")
                 }
                 cacheStorage.writeCachedIndexJson(rawJson)
-                workingIndex  = parsed
-                workingSource = GtfsIndexSource.REMOTE_FULL
-                didUpdate     = true
-                logger.i { "Tier 1 synced full GTFS index v${parsed.version} (${parsed.routes.size} routes)" }
+                cacheStorage.writeCachedMetaJson(syncJson.encodeToString(meta))
+                workingIndex   = parsed
+                workingSource  = GtfsIndexSource.REMOTE_FULL
+                workingLastMod = meta.gtfsLastModified
+                didUpdate      = true
+                logger.i { "Tier 1 synced full GTFS index v${parsed.version} (${parsed.routes.size} routes, force=$force)" }
             } else {
-                logger.d { "Tier 1 meta.json v${meta.version} is not newer than active v${workingIndex.version}" }
+                logger.d { "Tier 1 meta.json v${meta.version} is already up to date with active v${workingIndex.version}" }
             }
             meta
         }
@@ -320,17 +394,26 @@ class GtfsIndexSyncService(
             }
 
         if (tier1Reachable && !tier1Stale) {
+            activeVersion       = workingIndex.version
             activeSource        = workingSource
+            activeLastModified  = workingLastMod
             lastVerifiedEpochMs = nowMs
             val ok = GtfsSyncStatus.UpToDate(version = workingIndex.version, source = workingSource)
-            _status.value = ok
+            publishState(ok)
             return@withLock GtfsSyncOutcome(index = workingIndex, updated = didUpdate, status = ok)
         }
 
         // --- Tier 2: Direct TransMilenio manifest + ~13 KB partial ZIP fallback ---
         val tier2Result = runCatching {
             val manifest = remoteClient.fetchUpstreamManifest()
-            if (!isGtfsVersionNewer(manifest.version, workingIndex.version)) {
+            val isFresher = isRemoteFresher(
+                remoteVersion = manifest.version,
+                remoteLastModified = manifest.lastModified,
+                activeVersion = workingIndex.version,
+                activeLastModified = workingLastMod,
+            )
+            val isNotOlder = !isGtfsVersionNewer(workingIndex.version, manifest.version)
+            if (!isFresher && !(force && isNotOlder)) {
                 logger.d {
                     "Tier 2 manifest confirmed upstream GTFS v${manifest.version} <= active v${workingIndex.version}; skipping partial ZIP"
                 }
@@ -350,21 +433,24 @@ class GtfsIndexSyncService(
 
             val applied = workingIndex.applyRouteIdPatch(patch)
             cacheStorage.writeCachedPatchJson(syncJson.encodeToString(patch))
-            workingIndex  = applied.index
-            workingSource = GtfsIndexSource.PARTIAL_PATCH
-            didUpdate     = true
+            workingIndex   = applied.index
+            workingSource  = GtfsIndexSource.PARTIAL_PATCH
+            workingLastMod = manifest.lastModified
+            didUpdate      = true
             logger.i {
                 "Tier 2 patched GTFS v${patch.version} from ${entries.bytesRead} bytes " +
-                    "(+${applied.addedRouteIdsCount} rotated route IDs, +${applied.updatedHolidaysCount} holidays)"
+                    "(+${applied.addedRouteIdsCount} rotated route IDs, +${applied.updatedHolidaysCount} holidays, force=$force)"
             }
             true
         }
 
         if (tier2Result.isSuccess) {
+            activeVersion       = workingIndex.version
             activeSource        = workingSource
+            activeLastModified  = workingLastMod
             lastVerifiedEpochMs = nowMs
             val ok = GtfsSyncStatus.UpToDate(version = workingIndex.version, source = workingSource)
-            _status.value = ok
+            publishState(ok)
             return@withLock GtfsSyncOutcome(index = workingIndex, updated = didUpdate, status = ok)
         }
 
@@ -383,12 +469,14 @@ class GtfsIndexSyncService(
             append("GTFS directo: ").append(tier2Error)
         }.ifBlank { "No fue posible verificar actualizaciones de rutas" }
 
-        activeSource = workingSource
+        activeVersion      = workingIndex.version
+        activeSource       = workingSource
+        activeLastModified = workingLastMod
         val warning = GtfsSyncStatus.OutdatedWarning(
             activeVersion = workingIndex.version,
             reason = reason,
         )
-        _status.value = warning
+        publishState(warning)
         GtfsSyncOutcome(
             index = workingIndex,
             updated = didUpdate,
@@ -396,14 +484,52 @@ class GtfsIndexSyncService(
         )
     }
 
-    fun clearCache() {
+    /**
+     * Deletes any locally cached remote GTFS snapshot and partial patch, then reloads the
+     * APK-bundled GTFS index immediately.
+     */
+    suspend fun clearCacheAndReloadBundled(): GtfsLoadResult = syncMutex.withLock {
         cacheStorage.clearAll()
         lastVerifiedEpochMs = 0L
-        activeSource        = GtfsIndexSource.BUNDLED
+        activeLastModified  = ""
+
+        val bundled = bundledLoader()
+        activeVersion = bundled.version
+        activeSource  = GtfsIndexSource.BUNDLED
+        publishState(GtfsSyncStatus.UpToDate(version = bundled.version, source = GtfsIndexSource.BUNDLED))
+        logger.i { "Cleared GTFS cache and restored bundled index v${bundled.version} (${bundled.routes.size} routes)" }
+        GtfsLoadResult(index = bundled, source = GtfsIndexSource.BUNDLED)
+    }
+
+    private fun publishState(nextStatus: GtfsSyncStatus) {
+        _status.value = nextStatus
+        _syncInfo.value = GtfsSyncInfo(
+            version = activeVersion,
+            source = activeSource,
+            hasCachedFiles = cacheStorage.hasCachedData(),
+            status = nextStatus,
+        )
     }
 
     companion object {
         private const val TAG = "GtfsIndexSyncService"
+
+        internal fun isRemoteFresher(
+            remoteVersion: String,
+            remoteLastModified: String,
+            activeVersion: String,
+            activeLastModified: String,
+        ): Boolean {
+            if (isGtfsVersionNewer(remoteVersion, activeVersion)) return true
+            val remoteNum = extractComparableVersionNumber(remoteVersion)
+            val activeNum = extractComparableVersionNumber(activeVersion)
+            if ((remoteNum != null) && (activeNum != null) && (remoteNum == activeNum)) {
+                if (remoteLastModified.isNotBlank() && activeLastModified.isNotBlank()) {
+                    return remoteLastModified > activeLastModified
+                }
+            }
+            return false
+        }
 
         internal fun formatLocalDateVersion(date: LocalDate): String {
             val year  = date.year.toString().padStart(4, '0')

@@ -41,6 +41,7 @@ import com.feraxhp.tlr.transit.realtime.LiveBusFeedState
 import com.feraxhp.tlr.map.style.MapVisualPreferences
 import com.feraxhp.tlr.map.style.MapVisualSettings
 import com.feraxhp.tlr.transit.sync.GtfsIndexSyncService
+import com.feraxhp.tlr.transit.sync.GtfsSyncInfo
 import com.feraxhp.tlr.transit.sync.GtfsSyncStatus
 import com.feraxhp.tlr.transit.data.entities.SitpStopEntity
 import com.feraxhp.tlr.transit.loadBundledCicloviaCorridorsGeoJson
@@ -159,6 +160,7 @@ class MapVM(
 ) : ViewModel() {
     val syncState: StateFlow<TransitSyncState>   = repository.syncState
     val gtfsSyncStatus: StateFlow<GtfsSyncStatus> = gtfsSyncService.status
+    val gtfsSyncInfo: StateFlow<GtfsSyncInfo>     = gtfsSyncService.syncInfo
 
     val mapVisualSettings: StateFlow<MapVisualSettings> = mapVisualPreferences.settingsFlow
 
@@ -1476,6 +1478,19 @@ class MapVM(
         }
     }
 
+    fun clearGtfsCache() {
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { gtfsSyncService.clearCacheAndReloadBundled().index }
+                .onSuccess { bundled ->
+                    _routeIndex.value = bundled
+                    liveBusCoordinator.onRouteIndexUpdated()
+                }
+                .onFailure { err ->
+                    Logger.withTag("MapVM").w(err) { "Failed to clear GTFS cache" }
+                }
+        }
+    }
+
     private suspend fun syncGtfsRouteIndex(
         baseIndex: TransitRouteIndex,
         force: Boolean,
@@ -1485,6 +1500,7 @@ class MapVM(
         val outcome = gtfsSyncService.syncIfNeeded(currentIndex = current, force = force)
         if (outcome.updated) {
             _routeIndex.value = outcome.index
+            liveBusCoordinator.onRouteIndexUpdated()
         }
     }
 
