@@ -581,7 +581,7 @@ private fun stopOverlapRatio(
     return shared.toDouble() / child.stopKeySet.size.toDouble()
 }
 
-private fun sharesPipeEndpoint(
+internal fun sharesPipeEndpoint(
     longNameA: String,
     longNameB: String,
 ): Boolean {

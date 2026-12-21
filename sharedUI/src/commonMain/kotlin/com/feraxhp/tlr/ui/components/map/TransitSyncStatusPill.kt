@@ -3,6 +3,7 @@ package com.feraxhp.tlr.ui.components.map
 import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.delay
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.CircleShape
@@ -12,6 +13,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -28,6 +30,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.togetherWith
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.fadeIn
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.style.TextOverflow
@@ -45,6 +48,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 
 import com.feraxhp.tlr.transit.TransitSyncState
+import com.feraxhp.tlr.transit.sync.GtfsSyncStatus
 
 
 private val UPDATED_TOAST_DURATION = 2_200.milliseconds
@@ -283,6 +287,143 @@ private fun SyncBannerSurface(
                         contentDescription = "Ocultar aviso sin conexión",
                         modifier = Modifier.size(15.dp),
                     )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Tier-3 fallback warning pill shown only when both the GitHub Pages GTFS snapshot and the
+ * direct ~13 KB TransMilenio partial ZIP check fail while online, alerting the user that route
+ * IDs or schedules may be outdated and offering one-tap retry or dismissal.
+ */
+@Composable
+fun GtfsOutdatedWarningPill(
+    gtfsSyncStatus: GtfsSyncStatus,
+    onRetry: () -> Unit,
+    modifier: Modifier = Modifier,
+    isOnline: Boolean = true,
+) {
+    var dismissed        by remember { mutableStateOf(false) }
+    var retryingFromWarn by remember { mutableStateOf(false) }
+
+    LaunchedEffect(gtfsSyncStatus) {
+        when (gtfsSyncStatus) {
+            is GtfsSyncStatus.OutdatedWarning -> {
+                if (retryingFromWarn) {
+                    dismissed = false
+                    retryingFromWarn = false
+                }
+            }
+            is GtfsSyncStatus.UpToDate -> {
+                dismissed = false
+                retryingFromWarn = false
+            }
+            GtfsSyncStatus.Syncing,
+            GtfsSyncStatus.Idle,
+            -> Unit
+        }
+    }
+
+    val isVisible = isOnline && !dismissed && (
+        (gtfsSyncStatus is GtfsSyncStatus.OutdatedWarning) ||
+            (retryingFromWarn && (gtfsSyncStatus is GtfsSyncStatus.Syncing))
+    )
+
+    val haptic       = LocalHapticFeedback.current
+    val colorScheme  = MaterialTheme.colorScheme
+    val warningRole  = rememberCicloviaColorRole()
+    val containerBg  = lerp(
+        start = colorScheme.surfaceContainerHigh,
+        stop = warningRole.container,
+        fraction = 0.34f,
+    ).copy(alpha = 0.96f)
+
+    AnimatedVisibility(
+        visible = isVisible,
+        enter = expandVertically(
+            animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+            expandFrom = Alignment.Top,
+        ) + fadeIn(animationSpec = tween(durationMillis = 180)),
+        exit = shrinkVertically(
+            animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
+            shrinkTowards = Alignment.Top,
+        ) + fadeOut(animationSpec = tween(durationMillis = 140)),
+        modifier = modifier,
+    ) {
+        val isSyncing = gtfsSyncStatus is GtfsSyncStatus.Syncing
+
+        Surface(
+            shape = CircleShape,
+            color = containerBg,
+            contentColor = colorScheme.onSurface,
+            border = BorderStroke(1.dp, warningRole.color.copy(alpha = 0.48f)),
+            shadowElevation = 4.dp,
+            tonalElevation = 2.dp,
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.padding(
+                    start = 12.dp,
+                    end = if (isSyncing) 12.dp else 4.dp,
+                    top = 6.dp,
+                    bottom = 6.dp,
+                ),
+            ) {
+                if (isSyncing) {
+                    CircularProgressIndicator(
+                        strokeWidth = 2.dp,
+                        color = warningRole.color,
+                        modifier = Modifier.size(14.dp),
+                    )
+                } else {
+                    Icon(
+                        imageVector = Icons.Rounded.WarningAmber,
+                        contentDescription = null,
+                        tint = warningRole.color,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+
+                Text(
+                    text = if (isSyncing) "Actualizando rutas…" else "Rutas posiblemente desactualizadas",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+
+                if (!isSyncing) {
+                    IconButton(
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
+                            retryingFromWarn = true
+                            onRetry()
+                        },
+                        modifier = Modifier.size(26.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Refresh,
+                            contentDescription = "Reintentar actualización de rutas",
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
+
+                    IconButton(
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
+                            dismissed = true
+                        },
+                        modifier = Modifier.size(26.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = "Ocultar aviso de rutas desactualizadas",
+                            modifier = Modifier.size(15.dp),
+                        )
+                    }
                 }
             }
         }

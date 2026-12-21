@@ -340,11 +340,11 @@ class TransitRouteIndex(
 }
 
 /**
- * Loads and indexes the bundled official TransMilenio GTFS route snapshot (`transit_gtfs_index.json`).
+ * Parses a compact GTFS route index JSON payload (`transit_gtfs_index.json`) into a
+ * fully deduplicated [TransitRouteIndex].
  */
-suspend fun loadBundledTransitRouteIndex(): TransitRouteIndex {
-    val rawBytes   = Res.readBytes(GTFS_INDEX_RESOURCE_PATH)
-    val payload    = gtfsJson.decodeFromString<CompactGtfsIndexDto>(rawBytes.decodeToString())
+fun parseTransitRouteIndexJson(rawJson: String): TransitRouteIndex {
+    val payload    = gtfsJson.decodeFromString<CompactGtfsIndexDto>(rawJson)
     val mergedList = mergeScheduleVariants(payload.routes)
     val holidays   = BogotaTransitCalendar.parseHolidayDates(payload.holidays)
     return TransitRouteIndex(
@@ -352,6 +352,14 @@ suspend fun loadBundledTransitRouteIndex(): TransitRouteIndex {
         routes = mergedList,
         holidayDates = holidays,
     )
+}
+
+/**
+ * Loads and indexes the bundled official TransMilenio GTFS route snapshot (`transit_gtfs_index.json`).
+ */
+suspend fun loadBundledTransitRouteIndex(): TransitRouteIndex {
+    val rawBytes = Res.readBytes(GTFS_INDEX_RESOURCE_PATH)
+    return parseTransitRouteIndexJson(rawBytes.decodeToString())
 }
 
 /**

@@ -1,0 +1,169 @@
+# MIT Licence
+# Copyright 2026 feraxhp
+
+
+name: Update GTFS Route Index
+run-name: 🚌 ¡Actualizar índice GTFS! 🚌
+on:
+  workflow_dispatch:
+    inputs:
+      force:
+        description: 'Force rebuild even if upstream GTFS manifest has not changed'
+        required: false
+        default: false
+        type: boolean
+  schedule:
+    - cron: '30 9 * * *' # 4:30 a. m. COT (UTC-5), shortly after TransMilenio's ~4:20 a. m. daily publish
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+jobs:
+  build:
+    name: ⚙️ Build GTFS Index
+    runs-on: ubuntu-24.04
+    outputs:
+      needs_update: ${{ steps.check.outputs.needs_update }}
+      gtfs_version: ${{ steps.check.outputs.gtfs_version }}
+    steps:
+      - name: 🗃️ Checkout code
+        uses: actions/checkout@v4
+
+      - name: 🔍 Check upstream GTFS manifest
+        id: check
+        env:
+          FORCE_REBUILD: ${{ inputs.force || 'false' }}
+          REPO: ${{ github.repository }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import re
+          import urllib.error
+          import urllib.request
+
+          MANIFEST_URL = "https://gtfs.transmilenio.gov.co/manifest.json"
+          owner, repo_name = os.environ["REPO"].split("/", 1)
+          META_URL = f"https://{owner.lower()}.github.io/{repo_name}/meta.json"
+          force = os.environ.get("FORCE_REBUILD", "false").lower() == "true"
+
+          req = urllib.request.Request(MANIFEST_URL, headers={"User-Agent": "tlr-gtfs-updater/1.0"})
+          with urllib.request.urlopen(req, timeout=30) as resp:
+              manifest = json.loads(resp.read().decode("utf-8"))
+
+          gtfs_entry = next(
+              (f for f in manifest.get("files", []) if str(f.get("file_name", "")).lower() == "gtfs.zip"),
+              None,
+          )
+          if not gtfs_entry:
+              raise SystemExit("GTFS.zip entry missing from upstream manifest.json")
+
+          last_modified = str(gtfs_entry.get("last_modified", "")).strip()
+          date_match = re.search(r"(\d{4})-(\d{2})-(\d{2})", last_modified)
+          if not date_match:
+              raise SystemExit(f"Could not extract date from last_modified={last_modified!r}")
+          version = "".join(date_match.groups())
+
+          current_meta = None
+          try:
+              meta_req = urllib.request.Request(META_URL, headers={"User-Agent": "tlr-gtfs-updater/1.0"})
+              with urllib.request.urlopen(meta_req, timeout=20) as resp:
+                  current_meta = json.loads(resp.read().decode("utf-8"))
+          except urllib.error.HTTPError as err:
+              if err.code != 404:
+                  print(f"Warning: failed to read published meta.json (HTTP {err.code}), rebuilding.")
+          except Exception as err:
+              print(f"Warning: failed to read published meta.json ({err}), rebuilding.")
+
+          unchanged = (
+              current_meta is not None
+              and current_meta.get("gtfsLastModified") == last_modified
+              and current_meta.get("version") == version
+          )
+          needs_update = force or (not unchanged)
+
+          print(f"Upstream version={version} last_modified={last_modified}")
+          print(f"Published meta ({META_URL})={current_meta}")
+          print(f"needs_update={needs_update} (force={force})")
+
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              out.write(f"needs_update={'true' if needs_update else 'false'}\n")
+              out.write(f"gtfs_version={version}\n")
+              out.write(f"gtfs_last_modified={last_modified}\n")
+          PY
+
+      - name: ⬇️ Download TransMilenio GTFS
+        if: steps.check.outputs.needs_update == 'true'
+        run: |
+          curl -fsSL --retry 3 --retry-delay 5 \
+            "https://gtfs.transmilenio.gov.co/GTFS.zip" \
+            -o /tmp/GTFS.zip
+          ls -lh /tmp/GTFS.zip
+
+      - name: ⚙️ Build compact GTFS index
+        if: steps.check.outputs.needs_update == 'true'
+        env:
+          GTFS_VERSION: ${{ steps.check.outputs.gtfs_version }}
+          GTFS_LAST_MODIFIED: ${{ steps.check.outputs.gtfs_last_modified }}
+        run: |
+          mkdir -p /tmp/gtfs-pages
+          touch /tmp/gtfs-pages/.nojekyll
+
+          python3 knowledge/scripts/build_gtfs_index.py \
+            --gtfs /tmp/GTFS.zip \
+            --out /tmp/gtfs-pages/transit_gtfs_index.json \
+            --version "$GTFS_VERSION"
+
+          python3 - <<'PY'
+          import datetime
+          import json
+          import os
+          from pathlib import Path
+
+          out_path = Path("/tmp/gtfs-pages/transit_gtfs_index.json")
+          payload = json.loads(out_path.read_text(encoding="utf-8"))
+          routes = payload.get("routes", [])
+          holidays = payload.get("holidays", [])
+
+          if len(routes) < 500:
+              raise SystemExit(f"Sanity check failed: expected >= 500 routes, got {len(routes)}")
+
+          meta = {
+              "schemaVersion": 1,
+              "version": payload.get("version", os.environ["GTFS_VERSION"]),
+              "gtfsLastModified": os.environ["GTFS_LAST_MODIFIED"],
+              "generatedAt": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+              "routeCount": len(routes),
+              "holidaysCount": len(holidays),
+              "sizeBytes": out_path.stat().st_size,
+          }
+          meta_path = Path("/tmp/gtfs-pages/meta.json")
+          meta_path.write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
+          print("Generated meta.json:")
+          print(meta_path.read_text(encoding="utf-8"))
+          PY
+
+      - name: 📦 Upload GitHub Pages artifact
+        if: steps.check.outputs.needs_update == 'true'
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: /tmp/gtfs-pages
+
+  deploy:
+    name: 🚀 Deploy to GitHub Pages
+    needs: build
+    if: needs.build.outputs.needs_update == 'true'
+    runs-on: ubuntu-24.04
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: 🚀 Deploy GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

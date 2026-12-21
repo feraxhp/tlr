@@ -29,6 +29,8 @@ import com.feraxhp.tlr.data.getReadDatabase
 import com.feraxhp.tlr.reader.TuLlaveReader
 import com.feraxhp.tlr.transit.TransitRepository
 import com.feraxhp.tlr.transit.data.getTransitDatabase
+import com.feraxhp.tlr.transit.sync.AndroidGtfsCacheStorage
+import com.feraxhp.tlr.transit.sync.GtfsIndexSyncService
 import com.feraxhp.tlr.viewModel.MapVM
 import com.feraxhp.tlr.viewModel.ProgressType
 import kotlinx.coroutines.delay
@@ -186,11 +188,17 @@ class ReadVMFactory(val application: Application) : ViewModelProvider.Factory {
 class MapVMFactory(val application: Application) : ViewModelProvider.Factory {
     override fun <T : ViewModel> create(modelClass: Class<T>): T {
         if (modelClass.isAssignableFrom(MapVM::class.java)) {
-            val database = getTransitDatabase(application)
-            val repository = TransitRepository(database)
+            val database        = getTransitDatabase(application)
+            val repository      = TransitRepository(database)
+            val gtfsSyncService = GtfsIndexSyncService(
+                cacheStorage = AndroidGtfsCacheStorage(application),
+            )
 
             @Suppress("UNCHECKED_CAST")
-            return MapVM(repository) as T
+            return MapVM(
+                repository = repository,
+                gtfsSyncService = gtfsSyncService,
+            ) as T
         }
         throw IllegalArgumentException("Unknown ViewModel class")
     }

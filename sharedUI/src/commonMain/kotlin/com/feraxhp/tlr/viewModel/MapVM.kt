@@ -40,10 +40,11 @@ import com.feraxhp.tlr.transit.realtime.TransitRealtimeApi
 import com.feraxhp.tlr.transit.realtime.LiveBusFeedState
 import com.feraxhp.tlr.map.style.MapVisualPreferences
 import com.feraxhp.tlr.map.style.MapVisualSettings
+import com.feraxhp.tlr.transit.sync.GtfsIndexSyncService
+import com.feraxhp.tlr.transit.sync.GtfsSyncStatus
 import com.feraxhp.tlr.transit.data.entities.SitpStopEntity
 import com.feraxhp.tlr.transit.loadBundledCicloviaCorridorsGeoJson
 import com.feraxhp.tlr.transit.DEFAULT_POINT_RADIUS_METERS
-import com.feraxhp.tlr.transit.loadBundledTransitRouteIndex
 import com.feraxhp.tlr.transit.filterSitpStopsWithRoutes
 import com.feraxhp.tlr.transit.TransitScheduleEvaluator
 import com.feraxhp.tlr.transit.MIN_POINT_RADIUS_METERS
@@ -154,8 +155,10 @@ class MapVM(
     private val realtimePreferences: TransitRealtimePreferences = TransitRealtimePreferences(),
     private val mapVisualPreferences: MapVisualPreferences = MapVisualPreferences(),
     private val favoritesRepository: TransitFavoritesRepository = TransitFavoritesRepository(),
+    private val gtfsSyncService: GtfsIndexSyncService = GtfsIndexSyncService(),
 ) : ViewModel() {
-    val syncState: StateFlow<TransitSyncState> = repository.syncState
+    val syncState: StateFlow<TransitSyncState>   = repository.syncState
+    val gtfsSyncStatus: StateFlow<GtfsSyncStatus> = gtfsSyncService.status
 
     val mapVisualSettings: StateFlow<MapVisualSettings> = mapVisualPreferences.settingsFlow
 
@@ -620,11 +623,16 @@ class MapVM(
             repository.syncIfNeeded()
         }
         viewModelScope.launch(Dispatchers.Default) {
-            runCatching { loadBundledTransitRouteIndex() }
+            val initialIndex = runCatching { gtfsSyncService.loadInitialIndex().index }
                 .onSuccess { index -> _routeIndex.value = index }
                 .onFailure { err ->
-                    Logger.withTag("MapVM").e(err) { "Failed to load bundled GTFS route index" }
+                    Logger.withTag("MapVM").e(err) { "Failed to load local GTFS route index" }
                 }
+                .getOrNull() ?: return@launch
+
+            viewModelScope.launch(Dispatchers.IO) {
+                syncGtfsRouteIndex(baseIndex = initialIndex, force = false)
+            }
         }
         viewModelScope.launch(Dispatchers.Default) {
             runCatching { loadBundledCicloviaCorridorsGeoJson() }
@@ -1451,12 +1459,32 @@ class MapVM(
     fun checkTransitUpdates() {
         viewModelScope.launch(Dispatchers.IO) {
             repository.syncIfNeeded(force = false)
+            syncGtfsRouteIndex(baseIndex = _routeIndex.value, force = false)
         }
     }
 
     fun forceRefresh() {
         viewModelScope.launch(Dispatchers.IO) {
             repository.syncIfNeeded(force = true)
+            syncGtfsRouteIndex(baseIndex = _routeIndex.value, force = true)
+        }
+    }
+
+    fun retryGtfsSync() {
+        viewModelScope.launch(Dispatchers.IO) {
+            syncGtfsRouteIndex(baseIndex = _routeIndex.value, force = true)
+        }
+    }
+
+    private suspend fun syncGtfsRouteIndex(
+        baseIndex: TransitRouteIndex,
+        force: Boolean,
+    ) {
+        val current = if (baseIndex.routes.isNotEmpty()) baseIndex else _routeIndex.value
+        if (current.routes.isEmpty()) return
+        val outcome = gtfsSyncService.syncIfNeeded(currentIndex = current, force = force)
+        if (outcome.updated) {
+            _routeIndex.value = outcome.index
         }
     }
 

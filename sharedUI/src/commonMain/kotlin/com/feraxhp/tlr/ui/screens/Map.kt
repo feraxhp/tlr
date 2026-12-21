@@ -116,6 +116,7 @@ import com.feraxhp.tlr.ui.components.map.FavoriteContextMenuRequest
 import com.feraxhp.tlr.ui.components.map.BoardedBusSuggestionPill
 import com.feraxhp.tlr.ui.components.map.TransitSelectionOverlay
 import com.feraxhp.tlr.ui.components.map.InactiveLiveRoutesPill
+import com.feraxhp.tlr.ui.components.map.GtfsOutdatedWarningPill
 import com.feraxhp.tlr.ui.components.map.TransitSyncStatusPill
 import com.feraxhp.tlr.ui.components.map.LiveFeedFreshnessPill
 import com.feraxhp.tlr.ui.components.map.CicloviaInfoDialog
@@ -180,6 +181,7 @@ fun MapScreen(
     val isOnline           = rememberIsOnline()
 
     val syncState by mapVM.syncState.collectAsStateWithLifecycle()
+    val gtfsSyncStatus by mapVM.gtfsSyncStatus.collectAsStateWithLifecycle()
     val transitBundle by mapVM.geoJsonBundle.collectAsStateWithLifecycle()
     val selectionState by mapVM.selectionState.collectAsStateWithLifecycle()
     val selectionGeoJson by mapVM.selectionGeoJson.collectAsStateWithLifecycle()
@@ -809,6 +811,12 @@ fun MapScreen(
             TransitSyncStatusPill(
                 syncState = syncState,
                 onRetry = mapVM::forceRefresh,
+                isOnline = isOnline,
+            )
+
+            GtfsOutdatedWarningPill(
+                gtfsSyncStatus = gtfsSyncStatus,
+                onRetry = mapVM::retryGtfsSync,
                 isOnline = isOnline,
             )
 
