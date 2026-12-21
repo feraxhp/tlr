@@ -66,7 +66,7 @@ class BundledGtfsDeduplicationTest {
         val mk86 = dual86.first()
         assertEquals("MK86", mk86.shortName)
         assertTrue(setOf("M86", "K86", "M86-K86").all { it in mk86.aliasShortNames })
-        assertTrue(setOf("13179", "14102", "14103", "13821", "13027", "11488").all { it in mk86.gtfsRouteIds })
+        assertTrue(setOf("13522", "13179", "14102", "14103", "13821", "13027", "11488").all { it in mk86.gtfsRouteIds })
         assertNotNull(mk86.geometryForGtfsId("13821"))
         assertTrue(mk86.hasCicloviaVariant)
         assertTrue(mk86.isCicloviaGtfsId("13821"))
