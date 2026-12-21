@@ -2,6 +2,7 @@ package com.feraxhp.tlr.transit
 
 import kotlin.math.hypot
 
+import kotlinx.datetime.LocalDate
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -11,7 +12,8 @@ import androidx.compose.runtime.Immutable
 import tlr.sharedui.generated.resources.Res
 
 
-private const val GTFS_INDEX_RESOURCE_PATH = "files/transit_gtfs_index.json"
+private const val GTFS_INDEX_RESOURCE_PATH       = "files/transit_gtfs_index.json"
+private const val CICLOVIA_CORRIDORS_GEOJSON_PATH = "files/ciclovia_corridors.geojson"
 private const val POLYLINE_PRECISION       = 1e5
 private const val METERS_PER_DEG_LAT       = 111_320.0
 private const val METERS_PER_DEG_LON_BOG   = 110_950.0 // cos(4.65 deg) * 111_320
@@ -82,21 +84,25 @@ data class TransitRouteStop(
 )
 
 /**
- * Stop sequence and encoded polyline for a merged GTFS schedule or detour variant
- * (for example a Sunday `"Ciclovía"` detour) whose geometry differs from the canonical route.
+ * Stop sequence, encoded polyline, classification, and schedule for a merged GTFS schedule or
+ * detour variant (for example a Sunday `"Ciclovía"` detour or `"Festivo"` variant).
  */
 @Immutable
 data class RouteVariantGeometry(
     val stops: List<TransitRouteStop>,
     val encodedPolyline: String,
+    val kind: RouteVariantKind = RouteVariantKind.REGULAR,
+    val schedule: RouteSchedule = RouteSchedule.Empty,
+    val longName: String = "",
 )
 
 /**
  * Immutable transit route indexed from official TransMilenio GTFS static data.
  *
  * Preserves every underlying GTFS `route_id` in [gtfsRouteIds], searchable alternate short
- * codes in [aliasShortNames], and variant-specific detour geometries in
- * [variantGeometriesByGtfsId] so GTFS-Realtime live vehicle feeds bind and snap accurately.
+ * codes in [aliasShortNames], static operating windows in [schedule], and variant-specific
+ * detour geometries in [variantGeometriesByGtfsId] so GTFS-Realtime live vehicle feeds and
+ * Ciclovía/Festivo mode switching bind and snap accurately.
  */
 @Immutable
 data class TransitRoute(
@@ -112,13 +118,93 @@ data class TransitRoute(
     val wagonByStopKey: Map<String, String>,
     val aliasShortNames: Set<String>                                 = emptySet(),
     val variantGeometriesByGtfsId: Map<String, RouteVariantGeometry> = emptyMap(),
+    val schedule: RouteSchedule                                      = RouteSchedule.Empty,
+    val cicloviaSchedule: RouteSchedule?                             = null,
+    val cicloviaGtfsIds: Set<String>                                 = emptySet(),
+    val festivoGtfsIds: Set<String>                                  = emptySet(),
+    val activeVariantKind: RouteVariantKind                          = RouteVariantKind.REGULAR,
 ) {
+    val hasCicloviaVariant: Boolean
+        get() = cicloviaGtfsIds.isNotEmpty()
+
+    val hasFestivoVariant: Boolean
+        get() = festivoGtfsIds.isNotEmpty()
+
+    fun isCicloviaGtfsId(gtfsRouteId: String): Boolean = gtfsRouteId in cicloviaGtfsIds
+
     /**
      * Returns the variant-specific stop list and polyline for [gtfsRouteId] when a merged
      * schedule or detour variant (such as a Sunday Ciclovía detour) uses a different path.
      */
     fun geometryForGtfsId(gtfsRouteId: String): RouteVariantGeometry? {
         return variantGeometriesByGtfsId[gtfsRouteId]
+    }
+
+    /**
+     * Projects this canonical route onto its active geometry and stop list for [mode] while
+     * preserving the canonical [id], [gtfsRouteIds], [aliasShortNames], and every variant's
+     * geometry in [variantGeometriesByGtfsId] for accurate live-bus snapping.
+     */
+    fun projectForMode(mode: TransitServiceMode): TransitRoute {
+        val targetVariant = when (mode) {
+            TransitServiceMode.NORMAL   -> null
+            TransitServiceMode.FESTIVO  -> bestVariantOfKind(RouteVariantKind.FESTIVO)
+            TransitServiceMode.CICLOVIA -> bestVariantOfKind(RouteVariantKind.CICLOVIA)
+                ?: bestVariantOfKind(RouteVariantKind.FESTIVO)
+        } ?: return this
+
+        if (targetVariant.stops.isEmpty()) return this
+
+        val nextStopKeySet = HashSet<String>(targetVariant.stops.size * 2)
+        val nextWagons     = HashMap<String, String>(wagonByStopKey)
+        targetVariant.stops.forEach { stop ->
+            nextStopKeySet.add(stop.stopKey)
+            if (stop.wagonHint != null) {
+                nextWagons[stop.stopKey] = stop.wagonHint
+            }
+        }
+
+        // Keep the canonical regular geometry indexed under `id` so regular-route live buses
+        // still snap accurately if Ciclovía mode is toggled manually while regular buses run.
+        val enrichedVariants = if (id in variantGeometriesByGtfsId) {
+            variantGeometriesByGtfsId
+        } else {
+            LinkedHashMap<String, RouteVariantGeometry>(variantGeometriesByGtfsId.size + 1).apply {
+                putAll(variantGeometriesByGtfsId)
+                put(
+                    id,
+                    RouteVariantGeometry(
+                        stops = stops,
+                        encodedPolyline = encodedPolyline,
+                        kind = RouteVariantKind.REGULAR,
+                        schedule = schedule,
+                        longName = longName,
+                    ),
+                )
+            }
+        }
+
+        return copy(
+            stops = targetVariant.stops,
+            encodedPolyline = targetVariant.encodedPolyline.ifEmpty { encodedPolyline },
+            stopKeySet = nextStopKeySet,
+            wagonByStopKey = nextWagons,
+            variantGeometriesByGtfsId = enrichedVariants,
+            activeVariantKind = targetVariant.kind,
+        )
+    }
+
+    private fun bestVariantOfKind(kind: RouteVariantKind): RouteVariantGeometry? {
+        return variantGeometriesByGtfsId.values
+            .asSequence()
+            .filter { (it.kind == kind) && it.stops.isNotEmpty() }
+            .maxWithOrNull(
+                compareBy<RouteVariantGeometry>(
+                    { "||" in it.longName },
+                    { it.stops.size },
+                    { it.encodedPolyline.length },
+                ),
+            )
     }
     /**
      * Returns the shortest strictly forward stop index range `fromIdx..toIdx` where
@@ -190,6 +276,8 @@ data class TransitRoute(
 class TransitRouteIndex(
     val version: String,
     val routes: List<TransitRoute>,
+    val holidayDates: Set<LocalDate>       = emptySet(),
+    val serviceMode: TransitServiceMode    = TransitServiceMode.NORMAL,
 ) {
     val routeById: Map<String, TransitRoute> = routes.associateBy { it.id }
 
@@ -214,6 +302,8 @@ class TransitRouteIndex(
         }
     }
 
+    val cicloviaAffectedRoutesCount: Int = routes.count { it.hasCicloviaVariant }
+
     fun routesAt(stopKey: String): List<TransitRoute> = routesByStopKey[stopKey].orEmpty()
 
     /**
@@ -221,6 +311,21 @@ class TransitRouteIndex(
      * absorbed GTFS `route_id`, preserving backward compatibility for persisted route IDs.
      */
     fun resolveRoute(routeId: String): TransitRoute? = routeById[routeId] ?: routeByGtfsId[routeId]
+
+    /**
+     * Projects the entire index onto [mode] (swapping geometry and stops for Ciclovía or Festivo
+     * variants while preserving canonical deduplicated route identities and GTFS ID mappings).
+     */
+    fun forServiceMode(mode: TransitServiceMode): TransitRouteIndex {
+        if ((mode == serviceMode) || routes.isEmpty()) return this
+        val projected = routes.map { it.projectForMode(mode) }
+        return TransitRouteIndex(
+            version = version,
+            routes = projected,
+            holidayDates = holidayDates,
+            serviceMode = mode,
+        )
+    }
 
     companion object {
         val Empty = TransitRouteIndex(version = "", routes = emptyList())
@@ -241,10 +346,21 @@ suspend fun loadBundledTransitRouteIndex(): TransitRouteIndex {
     val rawBytes   = Res.readBytes(GTFS_INDEX_RESOURCE_PATH)
     val payload    = gtfsJson.decodeFromString<CompactGtfsIndexDto>(rawBytes.decodeToString())
     val mergedList = mergeScheduleVariants(payload.routes)
+    val holidays   = BogotaTransitCalendar.parseHolidayDates(payload.holidays)
     return TransitRouteIndex(
         version = payload.version,
         routes = mergedList,
+        holidayDates = holidays,
     )
+}
+
+/**
+ * Loads the bundled official IDRD Bogotá Ciclovía corridors GeoJSON for MapLibre overlay rendering.
+ */
+suspend fun loadBundledCicloviaCorridorsGeoJson(): String {
+    return runCatching {
+        Res.readBytes(CICLOVIA_CORRIDORS_GEOJSON_PATH).decodeToString()
+    }.getOrDefault("""{"type":"FeatureCollection","features":[]}""")
 }
 
 /**
@@ -585,6 +701,7 @@ private fun projectOntoSegment(
 @Serializable
 private data class CompactGtfsIndexDto(
     val version: String = "",
+    val holidays: List<String> = emptyList(),
     val routes: List<CompactGtfsRouteDto> = emptyList(),
 )
 
@@ -597,4 +714,5 @@ internal data class CompactGtfsRouteDto(
     @SerialName("c") val colorHex: String = "#1976D2",
     @SerialName("p") val stops: List<String> = emptyList(),
     @SerialName("g") val polyline: String = "",
+    @SerialName("h") val schedule: Map<String, List<Int>> = emptyMap(),
 )

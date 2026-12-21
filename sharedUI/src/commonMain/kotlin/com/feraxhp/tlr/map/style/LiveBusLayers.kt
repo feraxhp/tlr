@@ -56,7 +56,12 @@ private const val LAYER_LIVE_BUS_2D_BADGE              = "tlr_live_bus_2d_badge"
 private const val LAYER_LIVE_BUS_2D_ICON_LIGHT         = "tlr_live_bus_2d_icon_light"
 private const val LAYER_LIVE_BUS_2D_ICON_DARK          = "tlr_live_bus_2d_icon_dark"
 private const val LAYER_LIVE_BUS_2D_HEADING            = "tlr_live_bus_2d_heading"
+private const val LAYER_LIVE_BUS_LAST_HALO             = "tlr_live_bus_last_halo"
+private const val LAYER_LIVE_BUS_3D_LAST_OUTLINE       = "tlr_live_bus_3d_last_outline"
+private const val LAYER_LIVE_BUS_CICLOVIA_WARN_BG      = "tlr_live_bus_ciclovia_warn_bg"
+private const val LAYER_LIVE_BUS_CICLOVIA_WARN_BANG    = "tlr_live_bus_ciclovia_warn_bang"
 private const val LAYER_LIVE_BUS_ROUTE_LABEL           = "tlr_live_bus_route_label"
+private const val LAYER_LIVE_BUS_LAST_ROUTE_LABEL      = "tlr_live_bus_last_route_label"
 
 private const val BUS_2D_FADE_START_ZOOM               = 13.85f
 private const val BUS_2D_FADE_END_ZOOM                 = 14.35f
@@ -65,11 +70,18 @@ private const val BUS_3D_MIN_ZOOM                      = 13.80f
 private const val BUS_3D_FADE_IN_END                   = 14.30f
 private val DARK_BUS_ICON_INK                          = Color(0xFF1A1A1A)
 private val GROUND_SHADOW_COLOR                        = Color(0xFF0F172A)
+private val CICLOVIA_WARNING_AMBER                     = Color(0xFFF59E0B)
+private val CICLOVIA_WARNING_INK                       = Color(0xFF1F1600)
+private val LAST_BUS_ACCENT_COLOR                      = Color(0xFFDC2626)
+private val LAST_BUS_HALO_COLOR                        = Color(0xFFF59E0B)
 
 /**
  * MapLibre layer IDs queried with highest priority on map tap to open a live bus detail sheet.
  */
 val INTERACTIVE_LIVE_BUS_LAYER_IDS: Set<String> = setOf(
+    LAYER_LIVE_BUS_CICLOVIA_WARN_BANG,
+    LAYER_LIVE_BUS_CICLOVIA_WARN_BG,
+    LAYER_LIVE_BUS_LAST_ROUTE_LABEL,
     LAYER_LIVE_BUS_ROUTE_LABEL,
     LAYER_LIVE_BUS_2D_HEADING,
     LAYER_LIVE_BUS_2D_ICON_LIGHT,
@@ -109,12 +121,14 @@ fun LiveBusLayers(
     val detailsSource     = rememberGeoJsonSource(data = GeoJsonData.JsonString(bundle.detailsJson))
     val markersSource     = rememberGeoJsonSource(data = GeoJsonData.JsonString(bundle.markersJson))
 
-    val bodyColorExpr   = feature["bodyColorHex"].convertToColor(const(selectedHaloColor))
-    val polyColorExpr   = feature["colorHex"].convertToColor(const(selectedHaloColor))
-    val isPredictedExpr = feature["isPredicted"].asBoolean(const(false))
-    val isSelectedExpr  = feature["isSelected"].asBoolean(const(false))
-    val isLightBodyExpr = feature["isLightBody"].asBoolean(const(false))
-    val bearingExpr     = feature["bearing"].asNumber(const(0f))
+    val bodyColorExpr           = feature["bodyColorHex"].convertToColor(const(selectedHaloColor))
+    val polyColorExpr           = feature["colorHex"].convertToColor(const(selectedHaloColor))
+    val isPredictedExpr         = feature["isPredicted"].asBoolean(const(false))
+    val isSelectedExpr          = feature["isSelected"].asBoolean(const(false))
+    val isLightBodyExpr         = feature["isLightBody"].asBoolean(const(false))
+    val showCicloviaWarningExpr = feature["showCicloviaWarning"].asBoolean(const(false))
+    val isLastBusExpr           = feature["isLastBusOfDay"].asBoolean(const(false))
+    val bearingExpr             = feature["bearing"].asNumber(const(0f))
 
     val busIconWhite = image(
         value = rememberVectorPainter(Icons.Rounded.DirectionsBus),
@@ -271,6 +285,24 @@ fun LiveBusLayers(
         ),
     )
 
+    // 3b. Distinct amber-crimson outer ring marking the last bus of the day on a closing route.
+    CircleLayer(
+        id = LAYER_LIVE_BUS_LAST_HALO,
+        source = markersSource,
+        filter = isLastBusExpr eq const(true),
+        color = const(LAST_BUS_HALO_COLOR),
+        opacity = const(0.32f),
+        strokeColor = const(LAST_BUS_ACCENT_COLOR),
+        strokeWidth = const(2.4.dp),
+        radius = interpolate(
+            type = linear(),
+            input = zoom(),
+            10f to const(22.5.dp),
+            14f to const(21.dp),
+            18f to const(19.dp),
+        ),
+    )
+
     // 4. Single-scale cute 3D bus (>= 13.8): dark drop shadow + thick white sticker halo
     //    so buses pop cleanly over same-color trunk corridors, with zero size jumps.
     LineLayer(
@@ -280,6 +312,17 @@ fun LiveBusLayers(
         color = const(GROUND_SHADOW_COLOR),
         opacity = bus3dShadowOpacity,
         width = const(9.5.dp),
+        join = const(LineJoin.Round),
+    )
+
+    LineLayer(
+        id = LAYER_LIVE_BUS_3D_LAST_OUTLINE,
+        source = bodiesSource,
+        minZoom = BUS_3D_MIN_ZOOM,
+        filter = isLastBusExpr eq const(true),
+        color = const(LAST_BUS_ACCENT_COLOR),
+        opacity = bus3dExactOpacity,
+        width = const(8.6.dp),
         join = const(LineJoin.Round),
     )
 
@@ -424,11 +467,40 @@ fun LiveBusLayers(
         iconIgnorePlacement = const(true),
     )
 
-    // 6. Floating route badge label (`~code` when position is predicted).
+    // 6. Post-Ciclovía detour warning badge (`!`) next to buses still operating on a Ciclovía
+    //    detour route while Ciclovía mode is turned off.
+    CircleLayer(
+        id = LAYER_LIVE_BUS_CICLOVIA_WARN_BG,
+        source = markersSource,
+        filter = showCicloviaWarningExpr eq const(true),
+        color = const(CICLOVIA_WARNING_AMBER),
+        strokeColor = const(Color.White),
+        strokeWidth = const(1.8.dp),
+        radius = const(8.dp),
+        translate = const(DpOffset(x = 14.dp, y = (-12).dp)),
+        translateAnchor = const(TranslateAnchor.Viewport),
+    )
+
+    SymbolLayer(
+        id = LAYER_LIVE_BUS_CICLOVIA_WARN_BANG,
+        source = markersSource,
+        filter = showCicloviaWarningExpr eq const(true),
+        textField = const("!"),
+        textFont = const(listOf(MapFonts.BOLD)),
+        textSize = const(11.sp),
+        textColor = const(CICLOVIA_WARNING_INK),
+        textTranslate = const(DpOffset(x = 14.dp, y = (-12).dp)),
+        textTranslateAnchor = const(TranslateAnchor.Viewport),
+        textAllowOverlap = const(true),
+        textIgnorePlacement = const(true),
+    )
+
+    // 7. Floating route badge label (`~code` when position is predicted, crimson highlight for last bus).
     SymbolLayer(
         id = LAYER_LIVE_BUS_ROUTE_LABEL,
         source = markersSource,
         minZoom = 10.0f,
+        filter = isLastBusExpr eq const(false),
         textField = feature["routeShortName"].asString(const("")),
         textFont = const(listOf(MapFonts.BOLD)),
         textSize = interpolate(
@@ -447,6 +519,35 @@ fun LiveBusLayers(
             10f to const(DpOffset(x = 0.dp, y = (-29).dp)),
             15f to const(DpOffset(x = 0.dp, y = (-26).dp)),
             18f to const(DpOffset(x = 0.dp, y = (-22).dp)),
+        ),
+        textTranslateAnchor = const(TranslateAnchor.Viewport),
+        textAllowOverlap = const(true),
+        textIgnorePlacement = const(true),
+    )
+
+    SymbolLayer(
+        id = LAYER_LIVE_BUS_LAST_ROUTE_LABEL,
+        source = markersSource,
+        minZoom = 10.0f,
+        filter = isLastBusExpr eq const(true),
+        textField = feature["routeShortName"].asString(const("")),
+        textFont = const(listOf(MapFonts.BOLD)),
+        textSize = interpolate(
+            type = linear(),
+            input = zoom(),
+            10f to const(11.sp),
+            15f to const(11.5.sp),
+            18f to const(12.sp),
+        ),
+        textColor = const(LAST_BUS_ACCENT_COLOR),
+        textHaloColor = const(Color.White),
+        textHaloWidth = const(2.6.dp),
+        textTranslate = interpolate(
+            type = linear(),
+            input = zoom(),
+            10f to const(DpOffset(x = 0.dp, y = (-31).dp)),
+            15f to const(DpOffset(x = 0.dp, y = (-28).dp)),
+            18f to const(DpOffset(x = 0.dp, y = (-24).dp)),
         ),
         textTranslateAnchor = const(TranslateAnchor.Viewport),
         textAllowOverlap = const(true),

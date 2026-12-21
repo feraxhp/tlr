@@ -25,6 +25,8 @@ import androidx.compose.material.icons.automirrored.rounded.DirectionsWalk
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.DirectionsBus
+import androidx.compose.material.icons.rounded.WarningAmber
+import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.TextButton
@@ -48,6 +50,8 @@ import com.feraxhp.tlr.transit.realtime.LiveBusFeedState
 import com.feraxhp.tlr.transit.realtime.LiveBusState
 import com.feraxhp.tlr.transit.ActiveJourneyLegDetail
 import com.feraxhp.tlr.transit.ActiveJourneyStopRole
+import com.feraxhp.tlr.transit.RouteOperatingStatus
+import com.feraxhp.tlr.transit.FavoriteServiceAlert
 import com.feraxhp.tlr.transit.ActiveJourneyDetail
 import com.feraxhp.tlr.transit.ActiveJourneyStop
 import com.feraxhp.tlr.map.style.TransitZoneColors
@@ -142,6 +146,8 @@ internal fun ActiveJourneyBody(
     detail: ActiveJourneyDetail,
     liveBusState: LiveBusFeedState,
     transferAccentColor: Color,
+    routeStatuses: Map<String, RouteOperatingStatus> = emptyMap(),
+    activeFavoriteAlert: FavoriteServiceAlert? = null,
     onSelectLegRoute: (legIndex: Int, routeId: String) -> Unit,
     onOpenRouteDetail: (String) -> Unit,
     onFocusStop: (ActiveJourneyStop) -> Unit,
@@ -152,14 +158,141 @@ internal fun ActiveJourneyBody(
     onLongPressBus: (LiveBusState) -> Unit = {},
     onLongPressRoute: (TransitRoute) -> Unit = {},
 ) {
-    val colorScheme = MaterialTheme.colorScheme
-    val haptic      = LocalHapticFeedback.current
+    val colorScheme  = MaterialTheme.colorScheme
+    val cicloviaRole = rememberCicloviaColorRole()
+    val haptic       = LocalHapticFeedback.current
+    val outOfServiceLegs = detail.legs.mapNotNull { leg ->
+        val st = routeStatuses[leg.activeRoute.id] as? RouteOperatingStatus.OutOfService ?: return@mapNotNull null
+        leg.activeRoute.shortName to st
+    }
+    val closingSoonLegs = detail.legs.mapNotNull { leg ->
+        val st = routeStatuses[leg.activeRoute.id] as? RouteOperatingStatus.ClosingSoon ?: return@mapNotNull null
+        leg.activeRoute.shortName to st
+    }
 
     LazyColumn(
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
         modifier = Modifier.fillMaxSize(),
     ) {
+        if ((activeFavoriteAlert != null) && activeFavoriteAlert.affectedByCiclovia) {
+            item(key = "active_journey_ciclovia_fav_warning") {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = cicloviaRole.container,
+                    contentColor = cicloviaRole.onContainer,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.WarningAmber,
+                            contentDescription = null,
+                            tint = cicloviaRole.onContainer,
+                            modifier = Modifier.size(20.dp),
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = if (activeFavoriteAlert.cicloviaStopsAffected) {
+                                    "Viaje guardado afectado por Ciclovía"
+                                } else {
+                                    "Desvío por Ciclovía en tu viaje guardado"
+                                },
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            Text(
+                                text = if (activeFavoriteAlert.cicloviaStopsAffected) {
+                                    "Alguna parada guardada no opera durante la Ciclovía. Recalcula para ver alternativas."
+                                } else {
+                                    "Rutas afectadas: ${activeFavoriteAlert.cicloviaAffectedCodes.joinToString(", ")}"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                        }
+                        if (isOpenedFromFavorite) {
+                            TextButton(onClick = onRecalculateFavorite) {
+                                Text("Recalcular")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if (outOfServiceLegs.isNotEmpty()) {
+            item(key = "active_journey_out_of_service_warning") {
+                val summary = outOfServiceLegs.joinToString(" · ") { (code, st) ->
+                    "$code (${st.badgeText.lowercase()})"
+                }
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = colorScheme.errorContainer,
+                    contentColor = colorScheme.onErrorContainer,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Schedule,
+                            contentDescription = null,
+                            modifier = Modifier.size(20.dp),
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Ruta fuera de servicio a esta hora",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            Text(
+                                text = "No se puede seguir en este momento · $summary",
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                        }
+                    }
+                }
+            }
+        } else if (closingSoonLegs.isNotEmpty()) {
+            item(key = "active_journey_closing_soon_warning") {
+                val codes = closingSoonLegs.joinToString(", ") { it.first }
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = cicloviaRole.container,
+                    contentColor = cicloviaRole.onContainer,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Schedule,
+                            contentDescription = null,
+                            tint = cicloviaRole.onContainer,
+                            modifier = Modifier.size(20.dp),
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Últimos buses del día",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            Text(
+                                text = "$codes pronta a finalizar operación.",
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                        }
+                    }
+                }
+            }
+        }
         liveBusState.upcomingBoardingArrival?.let { arrival ->
             item(key = "active_journey_next_boarding_${arrival.bus.vehicleId}") {
                 UpcomingBoardingBusCard(

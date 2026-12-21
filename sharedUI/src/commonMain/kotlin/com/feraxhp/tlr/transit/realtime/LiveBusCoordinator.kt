@@ -52,6 +52,7 @@ class LiveBusCoordinator(
     private val boardingStopFlow: StateFlow<Pair<String, String>?>          = MutableStateFlow(null),
     private val approachingTargetsFlow: StateFlow<List<ApproachingLegTarget>> = MutableStateFlow(emptyList()),
     private val userLocationFlow: StateFlow<UserLocation?>                  = MutableStateFlow(null),
+    private val isCicloviaModeActiveFlow: StateFlow<Boolean>                = MutableStateFlow(false),
     private val nowMillisProvider: () -> Long                               = { Clock.System.now().toEpochMilliseconds() },
 ) {
     private val logger             = Logger.withTag("LiveBusCoordinator")
@@ -234,8 +235,9 @@ class LiveBusCoordinator(
                 boardingStopFlow,
                 approachingTargetsFlow,
                 userLocationFlow,
-            ) { boarding, approachingTargets, userLoc ->
-                Triple(boarding, approachingTargets, userLoc)
+                isCicloviaModeActiveFlow,
+            ) { boarding, approachingTargets, userLoc, isCiclovia ->
+                ContextSignalKey(boarding, approachingTargets, userLoc, isCiclovia)
             }
                 .distinctUntilChanged()
                 .collect {
@@ -511,11 +513,13 @@ class LiveBusCoordinator(
         val state = baseState.copy(detectedBoardedBus = detected)
         _feedState.value = state
 
+        val isCicloviaActive = isCicloviaModeActiveFlow.value
         val geoKey = GeoJsonKey(
             buses = state.buses,
             selectedVehicleId = state.selectedVehicleId,
             followedVehicleId = state.followedVehicleId,
             approachingSegments = state.approachingSegments,
+            isCicloviaModeActive = isCicloviaActive,
         )
         if (geoKey != lastGeoJsonKey) {
             lastGeoJsonKey = geoKey
@@ -524,6 +528,7 @@ class LiveBusCoordinator(
                 selectedVehicleId = state.selectedVehicleId,
                 followedVehicleId = state.followedVehicleId,
                 approachingSegments = state.approachingSegments,
+                isCicloviaModeActive = isCicloviaActive,
             )
         }
     }
@@ -569,10 +574,18 @@ class LiveBusCoordinator(
         val refreshSeq: Long,
     )
 
+    private data class ContextSignalKey(
+        val boarding: Pair<String, String>?,
+        val approachingTargets: List<ApproachingLegTarget>,
+        val userLocation: UserLocation?,
+        val isCicloviaModeActive: Boolean,
+    )
+
     private data class GeoJsonKey(
         val buses: List<LiveBusState>,
         val selectedVehicleId: String?,
         val followedVehicleId: String?,
         val approachingSegments: List<ApproachingRouteSegment>,
+        val isCicloviaModeActive: Boolean,
     )
 }

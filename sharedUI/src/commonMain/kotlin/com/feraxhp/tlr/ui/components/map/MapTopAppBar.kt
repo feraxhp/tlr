@@ -91,6 +91,10 @@ import com.feraxhp.tlr.map.style.TransitOverlayConfig
 import com.feraxhp.tlr.map.style.TransitZoneColors
 import com.feraxhp.tlr.viewModel.MapSearchResults
 import com.feraxhp.tlr.viewModel.NearbyStopItem
+import com.feraxhp.tlr.transit.RouteOperatingStatus
+import com.feraxhp.tlr.transit.FavoriteServiceAlert
+import com.feraxhp.tlr.transit.RouteVariantKind
+import com.feraxhp.tlr.transit.CicloviaStatus
 import com.feraxhp.tlr.transit.SelectedStop
 import com.feraxhp.tlr.transit.TransitRoute
 
@@ -120,6 +124,10 @@ fun MapTopAppBar(
     nearbyStops: List<NearbyStopItem>,
     favorites: List<TransitFavorite>,
     isTmOnlyMode: Boolean,
+    cicloviaStatus: CicloviaStatus                         = CicloviaStatus.Default,
+    routeStatuses: Map<String, RouteOperatingStatus>       = emptyMap(),
+    favoriteAlerts: Map<String, FavoriteServiceAlert>      = emptyMap(),
+    onOpenCicloviaInfo: () -> Unit                         = {},
     onBackClick: () -> Unit,
     onOpenSearch: () -> Unit,
     onCloseSearch: () -> Unit,
@@ -162,6 +170,8 @@ fun MapTopAppBar(
             title = title,
             isSearchActive = isSearchActive,
             query = searchQuery,
+            cicloviaStatus = cicloviaStatus,
+            onOpenCicloviaInfo = onOpenCicloviaInfo,
             containerColor = containerColor,
             borderStroke = borderStroke,
             onBackClick = {
@@ -197,6 +207,7 @@ fun MapTopAppBar(
                     },
                     nearbyStops = nearbyStops,
                     favorites = favorites,
+                    favoriteAlerts = favoriteAlerts,
                     isTmOnlyMode = isTmOnlyMode,
                     containerColor = colorScheme.surfaceContainerHigh.copy(alpha = 0.96f),
                     borderStroke = borderStroke,
@@ -222,6 +233,7 @@ fun MapTopAppBar(
             } else {
                 SearchResultsDropdown(
                     results = searchResults,
+                    routeStatuses = routeStatuses,
                     containerColor = colorScheme.surfaceContainerHigh.copy(alpha = 0.96f),
                     borderStroke = borderStroke,
                     onSelectStop = { stopKey ->
@@ -253,6 +265,8 @@ private fun MorphingTopBarRow(
     title: String,
     isSearchActive: Boolean,
     query: String,
+    cicloviaStatus: CicloviaStatus,
+    onOpenCicloviaInfo: () -> Unit,
     containerColor: Color,
     borderStroke: BorderStroke,
     onBackClick: () -> Unit,
@@ -348,7 +362,8 @@ private fun MorphingTopBarRow(
             }
         }
 
-        // Center title pill: scales and fades away while the search pill stretches across.
+        // Center title pill + optional circular Ciclovía indicator beside it: scales and fades
+        // away while the search pill stretches across.
         AnimatedVisibility(
             visible = !isSearchActive,
             enter = fadeIn(animationSpec = tween(durationMillis = 200, delayMillis = 120)) +
@@ -369,25 +384,50 @@ private fun MorphingTopBarRow(
                 .align(Alignment.Center)
                 .padding(horizontal = TopPillHeight + 12.dp),
         ) {
-            Surface(
-                shape = CircleShape,
-                color = containerColor,
-                tonalElevation = TopTonalElevation,
-                shadowElevation = TopShadowElevation,
-                border = borderStroke,
-                modifier = Modifier.height(TopPillHeight),
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier.padding(horizontal = 24.dp),
+                Surface(
+                    shape = CircleShape,
+                    color = containerColor,
+                    tonalElevation = TopTonalElevation,
+                    shadowElevation = TopShadowElevation,
+                    border = borderStroke,
+                    modifier = Modifier.height(TopPillHeight),
                 ) {
-                    Text(
-                        text = title,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier.padding(horizontal = 24.dp),
+                    ) {
+                        Text(
+                            text = title,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+
+                AnimatedVisibility(
+                    visible = cicloviaStatus.isEffectiveActive,
+                    enter = fadeIn(animationSpec = tween(180)) + scaleIn(
+                        animationSpec = tween(200, easing = FastOutSlowInEasing),
+                        initialScale = 0.78f,
+                    ),
+                    exit = fadeOut(animationSpec = tween(140)) + scaleOut(
+                        animationSpec = tween(160, easing = FastOutSlowInEasing),
+                        targetScale = 0.78f,
+                    ),
+                ) {
+                    CicloviaTopBarIndicator(
+                        status = cicloviaStatus,
+                        size = TopPillHeight,
+                        tonalElevation = TopTonalElevation,
+                        shadowElevation = TopShadowElevation,
+                        onClick = onOpenCicloviaInfo,
                     )
                 }
             }
@@ -499,6 +539,7 @@ private fun EmptySearchDropdown(
     onTabSelected: (EmptySearchTab) -> Unit,
     nearbyStops: List<NearbyStopItem>,
     favorites: List<TransitFavorite>,
+    favoriteAlerts: Map<String, FavoriteServiceAlert>,
     isTmOnlyMode: Boolean,
     containerColor: Color,
     borderStroke: BorderStroke,
@@ -622,6 +663,7 @@ private fun EmptySearchDropdown(
                                 ) { favorite ->
                                     FavoriteResultRow(
                                         favorite = favorite,
+                                        alert = favoriteAlerts[favorite.id],
                                         onClick = { onSelectFavorite(favorite) },
                                         onLongClick = { onLongPressFavorite(favorite) },
                                     )
@@ -689,10 +731,12 @@ private fun EmptySearchTabPill(
 @Composable
 private fun FavoriteResultRow(
     favorite: TransitFavorite,
+    alert: FavoriteServiceAlert? = null,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
 ) {
-    val colorScheme = MaterialTheme.colorScheme
+    val colorScheme    = MaterialTheme.colorScheme
+    val isOutOfService = alert?.outOfServiceBadge != null
 
     Row(
         verticalAlignment = Alignment.CenterVertically,
@@ -703,6 +747,7 @@ private fun FavoriteResultRow(
                 onClick = onClick,
                 onLongClick = onLongClick,
             )
+            .graphicsLayer { alpha = if (isOutOfService) 0.62f else 1f }
             .padding(horizontal = 16.dp, vertical = 9.dp),
     ) {
         when (favorite) {
@@ -791,7 +836,10 @@ private fun FavoriteResultRow(
             }
         }
 
-        Column(modifier = Modifier.weight(1f)) {
+        Column(
+            verticalArrangement = Arrangement.spacedBy(3.dp),
+            modifier = Modifier.weight(1f),
+        ) {
             Text(
                 text = favorite.name,
                 style = MaterialTheme.typography.bodyMedium,
@@ -816,6 +864,40 @@ private fun FavoriteResultRow(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
+
+            if ((alert != null) && alert.hasAnyAlert) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    if (alert.affectedByCiclovia) {
+                        FavoriteCicloviaWarningChip(alert = alert)
+                    }
+                    if (alert.outOfServiceBadge != null) {
+                        Surface(
+                            shape = CircleShape,
+                            color = colorScheme.errorContainer,
+                            contentColor = colorScheme.onErrorContainer,
+                        ) {
+                            Text(
+                                text = alert.outOfServiceBadge,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                            )
+                        }
+                    } else if (alert.isClosingSoon) {
+                        RouteServiceStatusBadge(
+                            status = RouteOperatingStatus.ClosingSoon(
+                                closesAtMinute = 0,
+                                isPastStaticClose = false,
+                                liveBusCount = 1,
+                            ),
+                        )
+                    }
+                }
+            }
         }
     }
 }
@@ -823,6 +905,7 @@ private fun FavoriteResultRow(
 @Composable
 private fun SearchResultsDropdown(
     results: MapSearchResults,
+    routeStatuses: Map<String, RouteOperatingStatus>,
     containerColor: Color,
     borderStroke: BorderStroke,
     onSelectStop: (String) -> Unit,
@@ -907,6 +990,7 @@ private fun SearchResultsDropdown(
                     ) { route ->
                         SearchRouteResultRow(
                             route = route,
+                            status = routeStatuses[route.id],
                             onClick = { onSelectRoute(route.id) },
                             onLongClick = { onLongPressRoute(route) },
                         )
@@ -1024,11 +1108,13 @@ private fun SearchStopResultRow(
 @Composable
 private fun SearchRouteResultRow(
     route: TransitRoute,
+    status: RouteOperatingStatus? = null,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
 ) {
-    val colorScheme = MaterialTheme.colorScheme
-    val pillColor   = TransitZoneColors.parseHexColor(
+    val colorScheme    = MaterialTheme.colorScheme
+    val isOutOfService = status?.isOutOfService == true
+    val pillColor      = TransitZoneColors.parseHexColor(
         hex = route.colorHex,
         fallback = colorScheme.primary,
     )
@@ -1043,6 +1129,7 @@ private fun SearchRouteResultRow(
                 onClick = onClick,
                 onLongClick = onLongClick,
             )
+            .graphicsLayer { alpha = if (isOutOfService) 0.56f else 1f }
             .padding(horizontal = 16.dp, vertical = 9.dp),
     ) {
         Surface(
@@ -1065,7 +1152,10 @@ private fun SearchRouteResultRow(
             }
         }
 
-        Column(modifier = Modifier.weight(1f)) {
+        Column(
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+            modifier = Modifier.weight(1f),
+        ) {
             Text(
                 text = route.longName.ifBlank { route.shortName },
                 style = MaterialTheme.typography.bodyMedium,
@@ -1074,12 +1164,22 @@ private fun SearchRouteResultRow(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            Text(
-                text = route.agency.label,
-                style = MaterialTheme.typography.bodySmall,
-                color = colorScheme.onSurfaceVariant,
-                maxLines = 1,
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text(
+                    text = route.agency.label,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                )
+                if (route.activeVariantKind != RouteVariantKind.REGULAR) {
+                    RouteVariantChip(variantKind = route.activeVariantKind)
+                }
+            }
         }
+
+        RouteServiceStatusBadge(status = status)
     }
 }

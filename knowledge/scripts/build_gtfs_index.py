@@ -171,6 +171,54 @@ def detect_version(gtfs_zip_path: Path, z: zipfile.ZipFile, override: str | None
     return "unknown"
 
 
+def parse_gtfs_minutes(raw_time: str) -> int | None:
+    parts = raw_time.strip().split(":")
+    if len(parts) < 2:
+        return None
+    try:
+        hours   = int(parts[0])
+        minutes = int(parts[1])
+        return (hours * 60) + minutes
+    except ValueError:
+        return None
+
+
+def load_calendar_buckets(z: zipfile.ZipFile) -> tuple[dict[str, tuple[str, ...]], list[str]]:
+    """
+    Maps each GTFS `service_id` to its canonical day-type buckets:
+    - `"w"`: Monday-Friday (weekday)
+    - `"s"`: Saturday
+    - `"h"`: Sunday / Holiday
+    Also extracts official holiday dates (`YYYY-MM-DD`) from `calendar_dates.txt`.
+    """
+    service_buckets: dict[str, tuple[str, ...]] = {}
+    if "calendar.txt" in z.namelist():
+        with io.TextIOWrapper(z.open("calendar.txt"), encoding="utf-8-sig") as f:
+            for row in csv.DictReader(f):
+                sid = row["service_id"].strip()
+                buckets: list[str] = []
+                if any(row.get(day, "0").strip() == "1" for day in ("monday", "tuesday", "wednesday", "thursday", "friday")):
+                    buckets.append("w")
+                if row.get("saturday", "0").strip() == "1":
+                    buckets.append("s")
+                if row.get("sunday", "0").strip() == "1":
+                    buckets.append("h")
+                if buckets:
+                    service_buckets[sid] = tuple(buckets)
+
+    holidays_set: set[str] = set()
+    if "calendar_dates.txt" in z.namelist():
+        with io.TextIOWrapper(z.open("calendar_dates.txt"), encoding="utf-8-sig") as f:
+            for row in csv.DictReader(f):
+                sid   = row["service_id"].strip()
+                exc   = row.get("exception_type", "").strip()
+                raw_d = row.get("date", "").strip()
+                if (exc == "1") and ("h" in service_buckets.get(sid, ())) and (len(raw_d) == 8) and raw_d.isdigit():
+                    holidays_set.add(f"{raw_d[:4]}-{raw_d[4:6]}-{raw_d[6:8]}")
+
+    return service_buckets, sorted(holidays_set)
+
+
 def build_index(
     gtfs_zip_path: Path,
     out_json_path: Path,
@@ -179,6 +227,7 @@ def build_index(
 ) -> None:
     with zipfile.ZipFile(gtfs_zip_path) as z:
         version = detect_version(gtfs_zip_path, z, version_override)
+        service_buckets, holidays = load_calendar_buckets(z)
 
         # 1. Load stops.txt and map every GTFS stop_id -> (canonical_key, wagon_hint)
         stop_to_canonical: dict[str, tuple[str, str]] = {}
@@ -218,32 +267,85 @@ def build_index(
         # 3. Load trips.txt and select the primary shape + FULL-LENGTH trip per route
         route_shape_counts: dict[str, Counter] = defaultdict(Counter)
         trip_to_route_shape: dict[str, tuple[str, str]] = {}
+        trip_to_route_buckets: dict[str, tuple[str, tuple[str, ...]]] = {}
         with io.TextIOWrapper(z.open("trips.txt"), encoding="utf-8-sig") as f:
             for t in csv.DictReader(f):
                 rid = t["route_id"].strip()
                 if rid not in routes:
                     continue
-                shid = t["shape_id"].strip()
-                tid  = t["trip_id"].strip()
+                shid    = t["shape_id"].strip()
+                tid     = t["trip_id"].strip()
+                sid     = t["service_id"].strip()
+                buckets = service_buckets.get(sid, ())
                 route_shape_counts[rid][shid] += 1
                 trip_to_route_shape[tid] = (rid, shid)
+                if buckets:
+                    trip_to_route_buckets[tid] = (rid, buckets)
+
+        # Load frequency-based operating windows first (e.g. TransMiCable).
+        # Trips present in frequencies.txt use template times in stop_times.txt.
+        route_windows: dict[tuple[str, str], list[int]] = {}
+        freq_trip_ids: set[str] = set()
+
+        def record_window(rid: str, buckets: tuple[str, ...], start_m: int | None, end_m: int | None) -> None:
+            if (start_m is None) and (end_m is None):
+                return
+            lo = start_m if start_m is not None else end_m
+            hi = end_m if end_m is not None else start_m
+            if (lo is None) or (hi is None):
+                return
+            for b in buckets:
+                key = (rid, b)
+                cur = route_windows.get(key)
+                if cur is None:
+                    route_windows[key] = [lo, hi]
+                else:
+                    if lo < cur[0]:
+                        cur[0] = lo
+                    if hi > cur[1]:
+                        cur[1] = hi
+
+        if "frequencies.txt" in z.namelist():
+            with io.TextIOWrapper(z.open("frequencies.txt"), encoding="utf-8-sig") as f:
+                for row in csv.DictReader(f):
+                    tid  = row["trip_id"].strip()
+                    meta = trip_to_route_buckets.get(tid)
+                    if meta is None:
+                        continue
+                    freq_trip_ids.add(tid)
+                    rid, buckets = meta
+                    record_window(
+                        rid,
+                        buckets,
+                        parse_gtfs_minutes(row.get("start_time", "")),
+                        parse_gtfs_minutes(row.get("end_time", "")),
+                    )
 
         best_shape_by_route = {
             rid: counts.most_common(1)[0][0]
             for rid, counts in route_shape_counts.items()
         }
 
-        # Pass 1 over stop_times.txt: count stops for trips on each route's primary shape
+        # Pass 1 over stop_times.txt: count stops for primary-shape trips AND collect operating hours.
         trip_stop_counts: Counter = Counter()
         with io.TextIOWrapper(z.open("stop_times.txt"), encoding="utf-8-sig") as f:
             header  = f.readline().strip().split(",")
             tid_idx = header.index("trip_id")
+            arr_idx = header.index("arrival_time")
+            dep_idx = header.index("departure_time")
             for line in f:
                 parts = line.split(",")
                 tid   = parts[tid_idx]
                 meta  = trip_to_route_shape.get(tid)
                 if meta is not None and meta[1] == best_shape_by_route.get(meta[0]):
                     trip_stop_counts[tid] += 1
+                if tid not in freq_trip_ids:
+                    sched_meta = trip_to_route_buckets.get(tid)
+                    if sched_meta is not None:
+                        rid, buckets = sched_meta
+                        dep_m = parse_gtfs_minutes(parts[dep_idx])
+                        arr_m = parse_gtfs_minutes(parts[arr_idx])
+                        record_window(rid, buckets, dep_m, arr_m)
 
         # Pick the longest valid trip per route (avoiding short-turn pull-out trips)
         route_len_freq: dict[str, Counter] = defaultdict(Counter)
@@ -271,7 +373,7 @@ def build_index(
                 needed_shapes.add(best_shape)
 
         print(
-            f"Version={version} | Routes={len(routes)} | "
+            f"Version={version} | Routes={len(routes)} | Holidays={len(holidays)} | "
             f"Chosen trips={len(chosen_trip_to_route)} | Shapes={len(needed_shapes)}",
         )
 
@@ -305,6 +407,7 @@ def build_index(
         out_routes       = []
         total_stops_refs = 0
         total_poly_chars = 0
+        scheduled_routes = 0
         agency_counts    = Counter()
 
         for rid, rinfo in sorted(routes.items(), key=lambda kv: (kv[1]["a"], kv[1]["s"], kv[0])):
@@ -347,6 +450,15 @@ def build_index(
             if poly:
                 r_entry["g"] = poly
 
+            sched_out: dict[str, list[int]] = {}
+            for b in ("w", "s", "h"):
+                win = route_windows.get((rid, b))
+                if win is not None:
+                    sched_out[b] = win
+            if sched_out:
+                r_entry["h"] = sched_out
+                scheduled_routes += 1
+
             out_routes.append(r_entry)
             total_stops_refs += len(stops_out)
             total_poly_chars += len(poly)
@@ -355,6 +467,7 @@ def build_index(
     out_json_path.parent.mkdir(parents=True, exist_ok=True)
     payload = {
         "version": version,
+        "holidays": holidays,
         "routes": out_routes,
     }
     with out_json_path.open("w", encoding="utf-8") as fp:
@@ -363,7 +476,8 @@ def build_index(
     size_kb = os.path.getsize(out_json_path) / 1024.0
     print(f"Wrote {out_json_path} ({size_kb:.1f} KB)")
     print(
-        f"Total routes={len(out_routes)} | By agency={dict(sorted(agency_counts.items()))} | "
+        f"Total routes={len(out_routes)} | With schedule={scheduled_routes} | "
+        f"By agency={dict(sorted(agency_counts.items()))} | "
         f"Stop refs={total_stops_refs:,} | Polyline chars={total_poly_chars:,}",
     )
 

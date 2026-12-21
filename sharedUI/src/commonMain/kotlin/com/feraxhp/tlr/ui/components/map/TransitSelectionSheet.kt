@@ -35,11 +35,13 @@ import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.SwapVert
 import androidx.compose.material.icons.rounded.Update
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Icon
@@ -83,9 +85,13 @@ import com.feraxhp.tlr.transit.favorites.TransitFavorite
 import com.feraxhp.tlr.transit.realtime.LiveBusFeedState
 import com.feraxhp.tlr.transit.realtime.LiveBusState
 import com.feraxhp.tlr.transit.TransitSelectionState
+import com.feraxhp.tlr.transit.RouteOperatingStatus
+import com.feraxhp.tlr.transit.FavoriteServiceAlert
 import com.feraxhp.tlr.transit.InspectedRouteStop
 import com.feraxhp.tlr.transit.ActiveJourneyStop
+import com.feraxhp.tlr.transit.TransferHubGroup
 import com.feraxhp.tlr.transit.PointSearchRole
+import com.feraxhp.tlr.transit.JourneyOption
 
 
 private const val COMPACT_SHEET_FRACTION    = 0.27f
@@ -111,6 +117,12 @@ fun TransitSelectionOverlay(
     transferAccentColor: Color,
     originZoneColor: Color,
     sitpColor: Color,
+    routeStatuses: Map<String, RouteOperatingStatus>,
+    activeFavoriteAlert: FavoriteServiceAlert?,
+    isCicloviaModeActive: Boolean,
+    hideOutOfServiceJourneys: Boolean,
+    onToggleHideOutOfServiceJourneys: () -> Unit,
+    onActivateCicloviaMode: () -> Unit,
     onTogglePinRoute: (String) -> Unit,
     onToggleShowAllRoutes: () -> Unit,
     onSelectJourney: (String) -> Unit,
@@ -219,6 +231,12 @@ fun TransitSelectionOverlay(
                 transferAccentColor = transferAccentColor,
                 originZoneColor = originZoneColor,
                 sitpColor = sitpColor,
+                routeStatuses = routeStatuses,
+                activeFavoriteAlert = activeFavoriteAlert,
+                isCicloviaModeActive = isCicloviaModeActive,
+                hideOutOfServiceJourneys = hideOutOfServiceJourneys,
+                onToggleHideOutOfServiceJourneys = onToggleHideOutOfServiceJourneys,
+                onActivateCicloviaMode = onActivateCicloviaMode,
                 onTogglePinRoute = onTogglePinRoute,
                 onToggleShowAllRoutes = onToggleShowAllRoutes,
                 onSelectJourney = onSelectJourney,
@@ -337,6 +355,12 @@ private fun TransitSelectionSheet(
     transferAccentColor: Color,
     originZoneColor: Color,
     sitpColor: Color,
+    routeStatuses: Map<String, RouteOperatingStatus>,
+    activeFavoriteAlert: FavoriteServiceAlert?,
+    isCicloviaModeActive: Boolean,
+    hideOutOfServiceJourneys: Boolean,
+    onToggleHideOutOfServiceJourneys: () -> Unit,
+    onActivateCicloviaMode: () -> Unit,
     onTogglePinRoute: (String) -> Unit,
     onToggleShowAllRoutes: () -> Unit,
     onSelectJourney: (String) -> Unit,
@@ -733,6 +757,8 @@ private fun TransitSelectionSheet(
                             bus = selectedBus,
                             isPaused = liveBusState.isPaused,
                             isFollowed = selectedBus.vehicleId == liveBusState.followedVehicleId,
+                            isCicloviaModeActive = isCicloviaModeActive,
+                            onActivateCicloviaMode = onActivateCicloviaMode,
                             onToggleFollow = onToggleFollowLiveBus,
                             onCenterBus = ::centerLiveBusAndRevealMap,
                             onOpenRoute = { routeId ->
@@ -745,6 +771,7 @@ private fun TransitSelectionSheet(
                         RouteDetailBody(
                             detail = inspectedRoute,
                             transferAccentColor = transferAccentColor,
+                            routeStatus = routeStatuses[inspectedRoute.route.id],
                             onFocusStop = { stop ->
                                 haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
                                 focusRouteStopAndRevealMap(stop)
@@ -765,6 +792,8 @@ private fun TransitSelectionSheet(
                             detail = activeJourney,
                             liveBusState = liveBusState,
                             transferAccentColor = transferAccentColor,
+                            routeStatuses = routeStatuses,
+                            activeFavoriteAlert = activeFavoriteAlert,
                             onSelectLegRoute = { legIndex, routeId ->
                                 haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
                                 onSelectActiveJourneyLegRoute(legIndex, routeId)
@@ -802,6 +831,9 @@ private fun TransitSelectionSheet(
                             transferAccentColor = transferAccentColor,
                             originZoneColor = originZoneColor,
                             sitpColor = sitpColor,
+                            routeStatuses = routeStatuses,
+                            hideOutOfServiceJourneys = hideOutOfServiceJourneys,
+                            onToggleHideOutOfServiceJourneys = onToggleHideOutOfServiceJourneys,
                             onTogglePinRoute = onTogglePinRoute,
                             onToggleShowAllRoutes = onToggleShowAllRoutes,
                             onSelectJourney = onSelectJourney,
@@ -834,6 +866,9 @@ private fun SelectionOverviewBody(
     transferAccentColor: Color,
     originZoneColor: Color,
     sitpColor: Color,
+    routeStatuses: Map<String, RouteOperatingStatus>,
+    hideOutOfServiceJourneys: Boolean,
+    onToggleHideOutOfServiceJourneys: () -> Unit,
     onTogglePinRoute: (String) -> Unit,
     onToggleShowAllRoutes: () -> Unit,
     onSelectJourney: (String) -> Unit,
@@ -897,6 +932,14 @@ private fun SelectionOverviewBody(
                     journeyResultsSection(
                         selectionState = selectionState,
                         transferAccentColor = transferAccentColor,
+                        routeStatuses = routeStatuses,
+                        hideOutOfServiceJourneys = hideOutOfServiceJourneys,
+                        onToggleHideOutOfServiceJourneys = {
+                            haptic.performHapticFeedback(
+                                if (hideOutOfServiceJourneys) HapticFeedbackType.ToggleOff else HapticFeedbackType.ToggleOn,
+                            )
+                            onToggleHideOutOfServiceJourneys()
+                        },
                         emptyTransferHint = "No se encontraron combinaciones con transbordo en estos radios. Prueba ampliar alguno de los radios.",
                         onSelectJourney = { journeyId ->
                             haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
@@ -1061,6 +1104,7 @@ private fun SelectionOverviewBody(
                                 route = route,
                                 isSelected = isDrawn,
                                 wagonHint = route.wagonByStopKey[singleStop.stopKey],
+                                status = routeStatuses[route.id],
                                 onRowClick = {
                                     haptic.performHapticFeedback(
                                         if (isPinned) HapticFeedbackType.ToggleOff else HapticFeedbackType.ToggleOn,
@@ -1122,6 +1166,14 @@ private fun SelectionOverviewBody(
                 journeyResultsSection(
                     selectionState = selectionState,
                     transferAccentColor = transferAccentColor,
+                    routeStatuses = routeStatuses,
+                    hideOutOfServiceJourneys = hideOutOfServiceJourneys,
+                    onToggleHideOutOfServiceJourneys = {
+                        haptic.performHapticFeedback(
+                            if (hideOutOfServiceJourneys) HapticFeedbackType.ToggleOff else HapticFeedbackType.ToggleOn,
+                        )
+                        onToggleHideOutOfServiceJourneys()
+                    },
                     emptyTransferHint = "No se encontraron combinaciones con transbordo en este sentido. " +
                         "Prueba invertir el orden con ⇅.",
                     onSelectJourney = { journeyId ->
@@ -1153,6 +1205,7 @@ private fun SelectionOverviewBody(
                         route = route,
                         isSelected = true,
                         wagonHint = null,
+                        status = routeStatuses[route.id],
                         onRowClick = {
                             haptic.performHapticFeedback(HapticFeedbackType.ToggleOff)
                             onTogglePinRoute(route.id)
@@ -1229,6 +1282,9 @@ private fun RecalculatingFavoriteBanner(
 private fun LazyListScope.journeyResultsSection(
     selectionState: TransitSelectionState,
     transferAccentColor: Color,
+    routeStatuses: Map<String, RouteOperatingStatus>,
+    hideOutOfServiceJourneys: Boolean,
+    onToggleHideOutOfServiceJourneys: () -> Unit,
     emptyTransferHint: String,
     onSelectJourney: (String) -> Unit,
     onOpenRouteDetail: (String) -> Unit,
@@ -1237,19 +1293,91 @@ private fun LazyListScope.journeyResultsSection(
     val selectedStopKeys = selectionState.selectedStops.map { it.stopKey }
     val destRadius       = selectionState.sitpDestinationRadiusMeters
 
+    val isDirectOutOfService: (JourneyOption) -> Boolean = { journey ->
+        journey.legs.any { routeStatuses[it.route.id]?.isOutOfService == true }
+    }
+    val isHubOutOfService: (TransferHubGroup) -> Boolean = { group ->
+        group.legGroups.any { legGroup ->
+            legGroup.routes.isNotEmpty() &&
+                legGroup.routes.all { routeStatuses[it.id]?.isOutOfService == true }
+        }
+    }
+
+    val totalOutOfServiceCount = selectionState.directJourneys.count(isDirectOutOfService) +
+        selectionState.transferHubGroups.count(isHubOutOfService)
+    val visibleDirectJourneys = if (hideOutOfServiceJourneys) {
+        selectionState.directJourneys.filterNot(isDirectOutOfService)
+    } else {
+        selectionState.directJourneys
+    }
+    val visibleTransferHubs = if (hideOutOfServiceJourneys) {
+        selectionState.transferHubGroups.filterNot(isHubOutOfService)
+    } else {
+        selectionState.transferHubGroups
+    }
+
+    if (selectionState.directJourneys.isNotEmpty() || selectionState.transferHubGroups.isNotEmpty()) {
+        item(key = "hide_out_of_service_toggle") {
+            val label = when {
+                hideOutOfServiceJourneys && (totalOutOfServiceCount > 0) ->
+                    "Ocultando fuera de servicio ($totalOutOfServiceCount)"
+                totalOutOfServiceCount > 0 ->
+                    "Ocultar fuera de servicio ($totalOutOfServiceCount)"
+                else ->
+                    "Ocultar fuera de servicio"
+            }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .animateItem(),
+            ) {
+                FilterChip(
+                    selected = hideOutOfServiceJourneys,
+                    onClick = onToggleHideOutOfServiceJourneys,
+                    label = {
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = if (hideOutOfServiceJourneys) {
+                                Icons.Rounded.VisibilityOff
+                            } else {
+                                Icons.Rounded.Schedule
+                            },
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    },
+                )
+            }
+        }
+    }
+
     item(key = "direct_journeys_header") {
         SectionHeader(
-            title = "Rutas directas (${selectionState.directJourneys.size})",
+            title = "Rutas directas (${visibleDirectJourneys.size})",
         )
     }
 
-    if (selectionState.directJourneys.isEmpty()) {
+    if (visibleDirectJourneys.isEmpty()) {
         item(key = "no_direct_journeys") {
-            EmptyRoutesNote("No hay rutas directas en este sentido.")
+            EmptyRoutesNote(
+                if (hideOutOfServiceJourneys && selectionState.directJourneys.isNotEmpty()) {
+                    "Todas las rutas directas están fuera de servicio a esta hora."
+                } else {
+                    "No hay rutas directas en este sentido."
+                },
+            )
         }
     } else {
         items(
-            items = selectionState.directJourneys,
+            items = visibleDirectJourneys,
             key = { it.id },
         ) { journey ->
             Box(modifier = Modifier.animateItem()) {
@@ -1257,6 +1385,7 @@ private fun LazyListScope.journeyResultsSection(
                     journey = journey,
                     isActiveOnMap = journey.id in selectionState.activeJourneyIds,
                     isExplicitPick = journey.id in selectionState.selectedJourneyIds,
+                    routeStatuses = routeStatuses,
                     onCardClick = { onSelectJourney(journey.id) },
                     onPillClick = { onOpenRouteDetail(journey.legs.first().route.id) },
                     onCardLongClick = {
@@ -1279,17 +1408,23 @@ private fun LazyListScope.journeyResultsSection(
     item(key = "transfer_hubs_header") {
         Spacer(modifier = Modifier.height(4.dp))
         SectionHeader(
-            title = "Con transbordo (${selectionState.transferHubGroups.size})",
+            title = "Con transbordo (${visibleTransferHubs.size})",
         )
     }
 
-    if (selectionState.transferHubGroups.isEmpty()) {
+    if (visibleTransferHubs.isEmpty()) {
         item(key = "no_transfer_hubs") {
-            EmptyRoutesNote(emptyTransferHint)
+            EmptyRoutesNote(
+                if (hideOutOfServiceJourneys && selectionState.transferHubGroups.isNotEmpty()) {
+                    "Todas las combinaciones con transbordo tienen algún tramo fuera de servicio a esta hora."
+                } else {
+                    emptyTransferHint
+                },
+            )
         }
     } else {
         items(
-            items = selectionState.transferHubGroups,
+            items = visibleTransferHubs,
             key = { it.id },
         ) { hubGroup ->
             Box(modifier = Modifier.animateItem()) {
@@ -1298,6 +1433,7 @@ private fun LazyListScope.journeyResultsSection(
                     isActiveOnMap = hubGroup.id in selectionState.activeJourneyIds,
                     isExplicitPick = hubGroup.id in selectionState.selectedJourneyIds,
                     transferAccentColor = transferAccentColor,
+                    routeStatuses = routeStatuses,
                     onCardClick = { onSelectJourney(hubGroup.id) },
                     onPillClick = onOpenRouteDetail,
                     onCardLongClick = {

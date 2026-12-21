@@ -45,6 +45,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 
 import com.feraxhp.tlr.map.style.TransitZoneColors
+import com.feraxhp.tlr.transit.RouteOperatingStatus
 import com.feraxhp.tlr.transit.InspectedRouteDetail
 import com.feraxhp.tlr.transit.InspectedRouteStop
 
@@ -137,6 +138,7 @@ internal fun RouteDetailHeader(
 internal fun RouteDetailBody(
     detail: InspectedRouteDetail,
     transferAccentColor: Color,
+    routeStatus: RouteOperatingStatus? = null,
     onFocusStop: (InspectedRouteStop) -> Unit,
     onToggleStopSelection: (String) -> Unit,
 ) {
@@ -201,6 +203,13 @@ internal fun RouteDetailBody(
                     }
                 }
             }
+        }
+
+        item(key = "route_detail_schedule") {
+            RouteScheduleCard(
+                route = detail.route,
+                status = routeStatus,
+            )
         }
 
         item(key = "route_detail_stops_header") {

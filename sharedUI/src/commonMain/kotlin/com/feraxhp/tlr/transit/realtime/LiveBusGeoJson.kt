@@ -57,13 +57,19 @@ object LiveBusGeoJson {
         selectedVehicleId: String?,
         followedVehicleId: String? = null,
         approachingSegments: List<ApproachingRouteSegment> = emptyList(),
+        isCicloviaModeActive: Boolean = false,
     ): LiveBusGeoJsonBundle {
         if (buses.isEmpty() && approachingSegments.isEmpty()) return LiveBusGeoJsonBundle()
 
         return LiveBusGeoJsonBundle(
             bodiesJson = buildBusBodiesGeoJson(buses, selectedVehicleId, followedVehicleId),
             detailsJson = buildBusDetailsGeoJson(buses, selectedVehicleId, followedVehicleId),
-            markersJson = buildBusMarkersGeoJson(buses, selectedVehicleId, followedVehicleId),
+            markersJson = buildBusMarkersGeoJson(
+                buses = buses,
+                selectedVehicleId = selectedVehicleId,
+                followedVehicleId = followedVehicleId,
+                isCicloviaModeActive = isCicloviaModeActive,
+            ),
             certainPointsJson = buildCertainPointsGeoJson(buses),
             trailsJson = buildPredictionTrailsGeoJson(buses),
             approachingSegmentsJson = buildApproachingSegmentsGeoJson(approachingSegments),
@@ -186,14 +192,17 @@ object LiveBusGeoJson {
         buses: List<LiveBusState>,
         selectedVehicleId: String?,
         followedVehicleId: String?,
+        isCicloviaModeActive: Boolean,
     ): String = buildFeatureCollection {
         var first = true
         buses.forEach { bus ->
             if (!first) append(',')
             first = false
-            val badgeText     = if (bus.isPredicted) "~${bus.route.shortName}" else bus.route.shortName
-            val isHighlighted = (bus.vehicleId == selectedVehicleId) || (bus.vehicleId == followedVehicleId)
-            val isLightBody   = isLightBodyHex(bus.livery.bodyColorHex)
+            val baseBadge = if (bus.isPredicted) "~${bus.route.shortName}" else bus.route.shortName
+            val badgeText = if (bus.isLastBusOfDay) "$baseBadge · Último" else baseBadge
+            val isHighlighted       = (bus.vehicleId == selectedVehicleId) || (bus.vehicleId == followedVehicleId)
+            val isLightBody         = isLightBodyHex(bus.livery.bodyColorHex)
+            val showCicloviaWarning = bus.isCicloviaDetourBus && !isCicloviaModeActive
             append("""{"type":"Feature","geometry":{"type":"Point","coordinates":[""")
             append(bus.displayLon)
             append(',')
@@ -214,6 +223,10 @@ object LiveBusGeoJson {
             append(bus.isPredicted)
             append(""","isSelected":""")
             append(isHighlighted)
+            append(""","showCicloviaWarning":""")
+            append(showCicloviaWarning)
+            append(""","isLastBusOfDay":""")
+            append(bus.isLastBusOfDay)
             append("}}")
         }
     }
@@ -345,6 +358,8 @@ object LiveBusGeoJson {
         append(bus.isPredicted)
         append(""","isSelected":""")
         append(isSelected)
+        append(""","isLastBusOfDay":""")
+        append(bus.isLastBusOfDay)
         append("}}")
     }
 

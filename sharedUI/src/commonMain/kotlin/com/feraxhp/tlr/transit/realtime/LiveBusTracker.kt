@@ -8,6 +8,9 @@ import kotlin.math.roundToInt
 
 import androidx.compose.runtime.Immutable
 
+import com.feraxhp.tlr.transit.BogotaTransitCalendar
+import com.feraxhp.tlr.transit.RouteOperatingStatus
+import com.feraxhp.tlr.transit.TransitScheduleEvaluator
 import com.feraxhp.tlr.transit.TransitStopDirectory
 import com.feraxhp.tlr.transit.TransitRouteIndex
 import com.feraxhp.tlr.transit.TransitAgency
@@ -77,6 +80,8 @@ data class LiveBusState(
     val hasBusBehind: Boolean                = false,
     val trailingBusDistanceMeters: Double?   = null,
     val gtfsRouteId: String                  = route.id,
+    val isCicloviaDetourBus: Boolean         = false,
+    val isLastBusOfDay: Boolean              = false,
 )
 
 /**
@@ -112,6 +117,7 @@ data class LiveBusFeedState(
     val upcomingBoardingArrival: UpcomingBoardingArrival?    = null,
     val approachingSegments: List<ApproachingRouteSegment>   = emptyList(),
     val detectedBoardedBus: DetectedBoardedBus?              = null,
+    val liveBusCountByRouteId: Map<String, Int>              = emptyMap(),
     val isCustomServer: Boolean                              = false,
 ) {
     val inactiveRouteShortNames: List<String>
@@ -335,7 +341,7 @@ class LiveBusTracker {
         val nowSecondsDouble  = nowEpochMillis / 1000.0
         val nowEpochSeconds   = nowEpochMillis / 1000L
 
-        val projectedBuses = annotateBunching(
+        val bunchedBuses = annotateBunching(
             matchingSamples.map { sample ->
                 val polyline = getOrBuildPolyline(sample.route, sample.gtfsRouteId, directory)
                 buildLiveBusState(
@@ -346,6 +352,12 @@ class LiveBusTracker {
                 )
             },
         )
+        val projectedBuses = annotateLastBusOfDay(
+            buses = bunchedBuses,
+            nowEpochMillis = nowEpochMillis,
+            routeIndex = routeIndex,
+        )
+        val liveCountsByRoute = projectedBuses.groupingBy { it.route.id }.eachCount()
 
         val officialTs = lastHeaderTimestampSeconds ?: lastFetchedEpochMillis?.div(1000L)
         val ageSeconds = officialTs?.let { (nowEpochSeconds - it).coerceAtLeast(0L) }
@@ -434,8 +446,49 @@ class LiveBusTracker {
             followedVehicleId = validFollowedId,
             upcomingBoardingArrival = upcomingBoarding,
             approachingSegments = approachingSegments,
+            liveBusCountByRouteId = liveCountsByRoute,
             isCustomServer = isCustomServer,
         )
+    }
+
+    private fun annotateLastBusOfDay(
+        buses: List<LiveBusState>,
+        nowEpochMillis: Long,
+        routeIndex: TransitRouteIndex,
+    ): List<LiveBusState> {
+        if (buses.isEmpty()) return buses
+
+        val nowBogota = BogotaTransitCalendar.toBogotaDateTime(nowEpochMillis)
+        val grouped   = buses.groupBy { it.route.id }
+        val lastIds   = HashSet<String>()
+
+        grouped.values.forEach { routeBuses ->
+            val route  = routeBuses.first().route
+            val status = TransitScheduleEvaluator.evaluate(
+                route = route,
+                nowBogota = nowBogota,
+                gtfsHolidays = routeIndex.holidayDates,
+                activeLiveBusCount = routeBuses.size,
+            )
+            if (status !is RouteOperatingStatus.ClosingSoon) return@forEach
+
+            // Identify the rearmost bus along the route (the final departure of the day),
+            // or the sole remaining active vehicle.
+            val candidatePool = routeBuses.filter { it.isSnappedToRoute }.ifEmpty { routeBuses }
+            val lastBus       = if (candidatePool.size == 1) {
+                candidatePool.first()
+            } else {
+                candidatePool.minByOrNull { it.alongRouteMeters }
+            }
+            if (lastBus != null) {
+                lastIds.add(lastBus.vehicleId)
+            }
+        }
+
+        if (lastIds.isEmpty()) return buses
+        return buses.map { bus ->
+            if (bus.vehicleId in lastIds) bus.copy(isLastBusOfDay = true) else bus
+        }
     }
 
     internal fun stopAlongMetersFor(
@@ -542,6 +595,7 @@ class LiveBusTracker {
             predictionTrailCoords = trailCoords,
             alongRouteMeters = displayAlong,
             gtfsRouteId = sample.gtfsRouteId,
+            isCicloviaDetourBus = sample.route.isCicloviaGtfsId(sample.gtfsRouteId),
         )
     }
 

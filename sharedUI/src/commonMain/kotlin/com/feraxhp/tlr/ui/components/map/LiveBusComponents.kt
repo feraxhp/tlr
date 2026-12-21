@@ -55,6 +55,8 @@ import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.GpsFixed
+import androidx.compose.material.icons.rounded.WarningAmber
+import androidx.compose.material.icons.rounded.PedalBike
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Pause
@@ -656,12 +658,15 @@ internal fun LiveBusDetailBody(
     bus: LiveBusState,
     isPaused: Boolean,
     isFollowed: Boolean,
+    isCicloviaModeActive: Boolean = false,
+    onActivateCicloviaMode: () -> Unit = {},
     onToggleFollow: (LiveBusState) -> Unit,
     onCenterBus: (LiveBusState) -> Unit,
     onOpenRoute: (String) -> Unit,
 ) {
-    val colorScheme = MaterialTheme.colorScheme
-    val bodyColor   = remember(bus.livery.bodyColorHex, colorScheme.primary) {
+    val colorScheme  = MaterialTheme.colorScheme
+    val cicloviaRole = rememberCicloviaColorRole()
+    val bodyColor    = remember(bus.livery.bodyColorHex, colorScheme.primary) {
         TransitZoneColors.parseHexColor(bus.livery.bodyColorHex, colorScheme.primary)
     }
 
@@ -677,6 +682,104 @@ internal fun LiveBusDetailBody(
         verticalArrangement = Arrangement.spacedBy(12.dp),
         modifier = Modifier.fillMaxSize(),
     ) {
+        if (bus.isLastBusOfDay) {
+            item(key = "bus_last_of_day_banner") {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = colorScheme.errorContainer,
+                    contentColor = colorScheme.onErrorContainer,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Schedule,
+                            contentDescription = null,
+                            modifier = Modifier.size(20.dp),
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Último bus del día",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            Text(
+                                text = "Esta ruta está pronta a finalizar su operación por hoy.",
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        if (bus.isCicloviaDetourBus) {
+            item(key = "bus_ciclovia_detour_banner") {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = cicloviaRole.container,
+                    contentColor = cicloviaRole.onContainer,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.padding(12.dp),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.Top,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Icon(
+                                imageVector = if (isCicloviaModeActive) {
+                                    Icons.Rounded.PedalBike
+                                } else {
+                                    Icons.Rounded.WarningAmber
+                                },
+                                contentDescription = null,
+                                tint = cicloviaRole.onContainer,
+                                modifier = Modifier
+                                    .padding(top = 2.dp)
+                                    .size(20.dp),
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Recorrido por desvío de Ciclovía",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                                Text(
+                                    text = if (isCicloviaModeActive) {
+                                        "Este vehículo circula por el trazado habilitado durante la Ciclovía."
+                                    } else {
+                                        "Este bus circula por ese tramo porque aún completa su recorrido de Ciclovía."
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                )
+                            }
+                        }
+
+                        if (!isCicloviaModeActive) {
+                            FilledTonalButton(
+                                onClick = onActivateCicloviaMode,
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.PedalBike,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Activar modo Ciclovía para ver trazado")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         // 1. Real-world fleet & route overview card.
         item(key = "bus_overview_card") {
             Surface(

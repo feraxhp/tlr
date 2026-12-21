@@ -1,6 +1,7 @@
 package com.feraxhp.tlr.viewModel
 
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -13,8 +14,10 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
+import kotlinx.datetime.LocalDateTime
 
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.Immutable
@@ -38,22 +41,29 @@ import com.feraxhp.tlr.transit.realtime.LiveBusFeedState
 import com.feraxhp.tlr.map.style.MapVisualPreferences
 import com.feraxhp.tlr.map.style.MapVisualSettings
 import com.feraxhp.tlr.transit.data.entities.SitpStopEntity
+import com.feraxhp.tlr.transit.loadBundledCicloviaCorridorsGeoJson
 import com.feraxhp.tlr.transit.DEFAULT_POINT_RADIUS_METERS
 import com.feraxhp.tlr.transit.loadBundledTransitRouteIndex
 import com.feraxhp.tlr.transit.filterSitpStopsWithRoutes
+import com.feraxhp.tlr.transit.TransitScheduleEvaluator
 import com.feraxhp.tlr.transit.MIN_POINT_RADIUS_METERS
 import com.feraxhp.tlr.transit.MAX_POINT_RADIUS_METERS
 import com.feraxhp.tlr.transit.SelectionGeoJsonBundle
 import com.feraxhp.tlr.transit.TransitSelectionEngine
 import com.feraxhp.tlr.transit.TransitSelectionState
+import com.feraxhp.tlr.transit.BogotaTransitCalendar
+import com.feraxhp.tlr.transit.RouteOperatingStatus
+import com.feraxhp.tlr.transit.FavoriteServiceAlert
 import com.feraxhp.tlr.transit.TransitStopDirectory
 import com.feraxhp.tlr.transit.TransitGeoJsonBundle
 import com.feraxhp.tlr.transit.TransitRouteIndex
 import com.feraxhp.tlr.transit.TransitRepository
+import com.feraxhp.tlr.transit.CicloviaOverride
 import com.feraxhp.tlr.transit.TransitSyncState
 import com.feraxhp.tlr.transit.PointSearchInput
 import com.feraxhp.tlr.transit.PointSearchRole
 import com.feraxhp.tlr.transit.TransitGeoJson
+import com.feraxhp.tlr.transit.CicloviaStatus
 import com.feraxhp.tlr.transit.distanceMeters
 import com.feraxhp.tlr.map.location.UserLocation
 import com.feraxhp.tlr.map.preloadMapRuntime
@@ -191,9 +201,62 @@ class MapVM(
     private val _searchQuery = MutableStateFlow("")
     val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
 
-    private val _userLocation   = MutableStateFlow<UserLocation?>(null)
-    private val _routeIndex     = MutableStateFlow(TransitRouteIndex.Empty)
-    private val _selectionInput = MutableStateFlow(SelectionInput())
+    private val _userLocation             = MutableStateFlow<UserLocation?>(null)
+    private val _routeIndex               = MutableStateFlow(TransitRouteIndex.Empty)
+    private val _selectionInput           = MutableStateFlow(SelectionInput())
+    private val _bogotaNow                = MutableStateFlow<LocalDateTime>(BogotaTransitCalendar.nowBogota())
+    private val _cicloviaOverride         = MutableStateFlow(CicloviaOverride.AUTO)
+    private val _hideOutOfServiceJourneys = MutableStateFlow(false)
+    val hideOutOfServiceJourneys: StateFlow<Boolean> = _hideOutOfServiceJourneys.asStateFlow()
+
+    private val _cicloviaCorridorsGeoJson = MutableStateFlow("""{"type":"FeatureCollection","features":[]}""")
+    val cicloviaCorridorsGeoJson: StateFlow<String> = _cicloviaCorridorsGeoJson.asStateFlow()
+
+    val cicloviaStatus: StateFlow<CicloviaStatus> = combine(
+        _bogotaNow,
+        _cicloviaOverride,
+        _routeIndex,
+    ) { nowBogota, override, baseIndex ->
+        BogotaTransitCalendar.computeCicloviaStatus(
+            dateTime = nowBogota,
+            override = override,
+            gtfsHolidays = baseIndex.holidayDates,
+            affectedRoutesCount = baseIndex.cicloviaAffectedRoutesCount,
+        )
+    }
+        .distinctUntilChanged()
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000),
+            initialValue = BogotaTransitCalendar.computeCicloviaStatus(
+                dateTime = _bogotaNow.value,
+                override = CicloviaOverride.AUTO,
+                gtfsHolidays = emptySet(),
+                affectedRoutesCount = 0,
+            ),
+        )
+
+    private val isCicloviaModeActiveFlow: StateFlow<Boolean> = cicloviaStatus
+        .map { it.isEffectiveActive }
+        .distinctUntilChanged()
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000),
+            initialValue = cicloviaStatus.value.isEffectiveActive,
+        )
+
+    private val effectiveRouteIndex: StateFlow<TransitRouteIndex> = combine(
+        _routeIndex,
+        cicloviaStatus.map { it.effectiveMode }.distinctUntilChanged(),
+    ) { baseIndex, mode ->
+        baseIndex.forServiceMode(mode)
+    }
+        .flowOn(Dispatchers.Default)
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.Eagerly,
+            initialValue = TransitRouteIndex.Empty,
+        )
 
     private val activeSitpStops: StateFlow<List<SitpStopEntity>> = combine(
         repository.sitpStops,
@@ -284,7 +347,7 @@ class MapVM(
         _selectionInput,
         _userLocation,
         stopDirectory,
-        _routeIndex,
+        effectiveRouteIndex,
     ) { input, userLocation, directory, routeIndex ->
         val pointInput = if (input.pointSearchActive) {
             val resolvedOrigin = if (input.usesMyLocationForOrigin && (userLocation != null)) {
@@ -390,17 +453,75 @@ class MapVM(
         scope = viewModelScope,
         api = realtimeApi,
         preferences = realtimePreferences,
-        routeIndexFlow = _routeIndex,
+        routeIndexFlow = effectiveRouteIndex,
         stopDirectoryFlow = stopDirectory,
         trackedRouteIdsFlow = trackedLiveRouteIds,
         isActiveJourneyFlow = isActiveJourneyOpen,
         boardingStopFlow = boardingStopTarget,
         approachingTargetsFlow = approachingLegTargets,
         userLocationFlow = _userLocation.asStateFlow(),
+        isCicloviaModeActiveFlow = isCicloviaModeActiveFlow,
     )
 
     val liveBusState: StateFlow<LiveBusFeedState> = liveBusCoordinator.feedState
     val liveBusGeoJson: StateFlow<LiveBusGeoJsonBundle> = liveBusCoordinator.geoJsonBundle
+
+    val routeOperatingStatuses: StateFlow<Map<String, RouteOperatingStatus>> = combine(
+        effectiveRouteIndex,
+        _bogotaNow,
+        liveBusState.map { it.liveBusCountByRouteId }.distinctUntilChanged(),
+    ) { routeIndex, nowBogota, liveCounts ->
+        if (routeIndex.routes.isEmpty()) return@combine emptyMap()
+        buildMap(routeIndex.routes.size) {
+            routeIndex.routes.forEach { route ->
+                put(
+                    route.id,
+                    TransitScheduleEvaluator.evaluate(
+                        route = route,
+                        nowBogota = nowBogota,
+                        gtfsHolidays = routeIndex.holidayDates,
+                        activeLiveBusCount = liveCounts[route.id] ?: 0,
+                    ),
+                )
+            }
+        }
+    }
+        .flowOn(Dispatchers.Default)
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000),
+            initialValue = emptyMap(),
+        )
+
+    val favoriteServiceAlerts: StateFlow<Map<String, FavoriteServiceAlert>> = combine(
+        favorites,
+        effectiveRouteIndex,
+        cicloviaStatus,
+        _bogotaNow,
+        liveBusState.map { it.liveBusCountByRouteId }.distinctUntilChanged(),
+    ) { savedFavorites, routeIndex, ciclovia, nowBogota, liveCounts ->
+        if (savedFavorites.isEmpty() || routeIndex.routes.isEmpty()) return@combine emptyMap()
+        buildMap(savedFavorites.size) {
+            savedFavorites.forEach { fav ->
+                val alert = TransitScheduleEvaluator.evaluateFavoriteAlert(
+                    favorite = fav,
+                    routeIndex = routeIndex,
+                    cicloviaStatus = ciclovia,
+                    nowBogota = nowBogota,
+                    liveBusCountByRouteId = liveCounts,
+                )
+                if (alert.hasAnyAlert) {
+                    put(fav.id, alert)
+                }
+            }
+        }
+    }
+        .flowOn(Dispatchers.Default)
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000),
+            initialValue = emptyMap(),
+        )
 
     val selectionGeoJson: StateFlow<SelectionGeoJsonBundle> = combine(
         selectionState,
@@ -471,7 +592,7 @@ class MapVM(
         _searchQuery,
         _selectionInput,
         stopDirectory,
-        _routeIndex,
+        effectiveRouteIndex,
     ) { rawQuery, input, directory, routeIndex ->
         val trimmed  = rawQuery.trim()
         val tmOnly   = input.selectedStopKeys.firstOrNull()?.let(::isTmStopKey) == true
@@ -505,6 +626,22 @@ class MapVM(
                     Logger.withTag("MapVM").e(err) { "Failed to load bundled GTFS route index" }
                 }
         }
+        viewModelScope.launch(Dispatchers.Default) {
+            runCatching { loadBundledCicloviaCorridorsGeoJson() }
+                .onSuccess { geoJson -> _cicloviaCorridorsGeoJson.value = geoJson }
+                .onFailure { err ->
+                    Logger.withTag("MapVM").w(err) { "Failed to load bundled Ciclovía corridors GeoJSON" }
+                }
+        }
+        viewModelScope.launch(Dispatchers.Default) {
+            while (isActive) {
+                delay(30.seconds)
+                val latest = BogotaTransitCalendar.nowBogota()
+                if (latest != _bogotaNow.value) {
+                    _bogotaNow.value = latest
+                }
+            }
+        }
         // Pre-warm native map library & static transit GeoJSON off the main thread after cold start
         // so opening MapScreen hits an already-loaded runtime & bundle without blocking initial frames.
         viewModelScope.launch(Dispatchers.IO) {
@@ -516,6 +653,28 @@ class MapVM(
             stopDirectory.first { it != TransitStopDirectory.Empty }
             geoJsonBundle.first { it != TransitGeoJsonBundle() }
         }
+    }
+
+    fun toggleCicloviaMode() {
+        val status = cicloviaStatus.value
+        _cicloviaOverride.value = when {
+            status.isEffectiveActive && status.isAutoActive  -> CicloviaOverride.FORCE_OFF
+            status.isEffectiveActive && !status.isAutoActive -> CicloviaOverride.AUTO
+            !status.isEffectiveActive && status.isAutoActive -> CicloviaOverride.AUTO
+            else                                             -> CicloviaOverride.FORCE_ON
+        }
+    }
+
+    fun setCicloviaOverride(override: CicloviaOverride) {
+        _cicloviaOverride.value = override
+    }
+
+    fun resetCicloviaToAuto() {
+        _cicloviaOverride.value = CicloviaOverride.AUTO
+    }
+
+    fun toggleHideOutOfServiceJourneys() {
+        _hideOutOfServiceJourneys.update { !it }
     }
 
     fun updateSearchQuery(query: String) {

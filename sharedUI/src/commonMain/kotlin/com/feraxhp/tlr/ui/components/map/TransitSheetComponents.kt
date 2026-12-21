@@ -34,6 +34,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.material.icons.Icons
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.clip
@@ -42,6 +43,8 @@ import androidx.compose.ui.unit.dp
 
 import com.feraxhp.tlr.transit.realtime.LiveBusState
 import com.feraxhp.tlr.transit.TransitSelectionState
+import com.feraxhp.tlr.transit.RouteOperatingStatus
+import com.feraxhp.tlr.transit.RouteVariantKind
 import com.feraxhp.tlr.map.style.TransitZoneColors
 import com.feraxhp.tlr.transit.SelectedStop
 import com.feraxhp.tlr.transit.TransitRoute
@@ -212,13 +215,15 @@ internal fun SingleStopRouteRow(
     route: TransitRoute,
     isSelected: Boolean,
     wagonHint: String?,
+    status: RouteOperatingStatus? = null,
     onRowClick: () -> Unit,
     onPillClick: () -> Unit,
     onLongClick: (() -> Unit)? = null,
 ) {
-    val colorScheme = MaterialTheme.colorScheme
-    val container   = if (isSelected) colorScheme.primaryContainer.copy(alpha = 0.55f) else colorScheme.surfaceContainer
-    val border      = if (isSelected) BorderStroke(1.5.dp, colorScheme.primary) else null
+    val colorScheme    = MaterialTheme.colorScheme
+    val isOutOfService = status?.isOutOfService == true
+    val container      = if (isSelected) colorScheme.primaryContainer.copy(alpha = 0.55f) else colorScheme.surfaceContainer
+    val border         = if (isSelected) BorderStroke(1.5.dp, colorScheme.primary) else null
 
     Surface(
         shape = RoundedCornerShape(14.dp),
@@ -235,7 +240,9 @@ internal fun SingleStopRouteRow(
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            modifier = Modifier
+                .graphicsLayer { alpha = if (isOutOfService) 0.58f else 1f }
+                .padding(horizontal = 12.dp, vertical = 10.dp),
         ) {
             RouteColorPill(
                 shortName = route.shortName,
@@ -263,14 +270,25 @@ internal fun SingleStopRouteRow(
                         append(wagonHint)
                     }
                 }
-                Text(
-                    text = metaText,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        text = metaText,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    if (route.activeVariantKind != RouteVariantKind.REGULAR) {
+                        RouteVariantChip(variantKind = route.activeVariantKind)
+                    }
+                }
             }
+
+            RouteServiceStatusBadge(status = status)
 
             if (isSelected) {
                 Icon(

@@ -7,12 +7,20 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlin.test.Test
 
+import kotlin.time.ExperimentalTime
+import kotlinx.datetime.LocalDateTime
+import kotlinx.datetime.toInstant
+
 import com.feraxhp.tlr.ui.components.map.formatInactiveLiveRoutesLabel
 import com.feraxhp.tlr.transit.data.entities.TmStationEntity
+import com.feraxhp.tlr.transit.BogotaTransitCalendar
 import com.feraxhp.tlr.transit.TransitStopDirectory
 import com.feraxhp.tlr.transit.RouteVariantGeometry
+import com.feraxhp.tlr.transit.TimeWindowMinutes
 import com.feraxhp.tlr.transit.TransitRouteIndex
+import com.feraxhp.tlr.transit.RouteVariantKind
 import com.feraxhp.tlr.transit.TransitRouteStop
+import com.feraxhp.tlr.transit.RouteSchedule
 import com.feraxhp.tlr.transit.TransitAgency
 import com.feraxhp.tlr.transit.TransitRoute
 import com.feraxhp.tlr.transit.distanceMeters
@@ -609,6 +617,125 @@ class LiveBusTrackerTest {
             routeIndex = index,
         )
         assertEquals(null, stateOnClosedRegularStop.upcomingBoardingArrival)
+    }
+
+    @Test
+    fun flagsPostCicloviaDetourWarningOnlyWhenCicloviaModeIsOff() {
+        val (directory, _, baseRoute) = buildNorthboundCorridorFixture()
+        val route = baseRoute.copy(
+            id = "13179",
+            gtfsRouteIds = setOf("13179", "13821"),
+            shortName = "MK86",
+            cicloviaGtfsIds = setOf("13821"),
+            variantGeometriesByGtfsId = mapOf(
+                "13821" to RouteVariantGeometry(
+                    stops = baseRoute.stops,
+                    encodedPolyline = baseRoute.encodedPolyline,
+                    kind = RouteVariantKind.CICLOVIA,
+                ),
+            ),
+        )
+        val index   = TransitRouteIndex(version = "test", routes = listOf(route))
+        val tracker = LiveBusTracker()
+
+        tracker.ingestPositions(
+            snapshot = GtfsRtPositionsSnapshot(
+                headerTimestampSeconds = 1_700_000_000L,
+                fetchedAtEpochMillis = 1_700_000_000_000L,
+                vehicles = listOf(rawVehicle("v-post-ciclo", "13821", -74.0700, 4.6050, 1_700_000_000L)),
+            ),
+            activeRouteIds = setOf("13179"),
+            routeIndex = index,
+            directory = directory,
+        )
+
+        val state = tracker.projectState(
+            activeRouteIds = setOf("13179"),
+            nowEpochMillis = 1_700_000_005_000L,
+            directory = directory,
+            isLoading = false,
+            isRefreshing = false,
+            errorMessage = null,
+            selectedVehicleId = null,
+            isCustomServer = false,
+            routeIndex = index,
+        )
+
+        val bus = state.buses.single()
+        assertTrue(bus.isCicloviaDetourBus)
+
+        val bundleModeOff = LiveBusGeoJson.buildBundle(
+            buses = state.buses,
+            selectedVehicleId = null,
+            isCicloviaModeActive = false,
+        )
+        assertTrue(bundleModeOff.markersJson.contains("\"showCicloviaWarning\":true"))
+
+        val bundleModeOn = LiveBusGeoJson.buildBundle(
+            buses = state.buses,
+            selectedVehicleId = null,
+            isCicloviaModeActive = true,
+        )
+        assertTrue(bundleModeOn.markersJson.contains("\"showCicloviaWarning\":false"))
+    }
+
+    @OptIn(ExperimentalTime::class)
+    @Test
+    fun marksRearmostBusAsLastBusOfDayWhenRouteIsClosingAndEmitsLastBusLabel() {
+        val (directory, _, baseRoute) = buildNorthboundCorridorFixture()
+        val closingRoute = baseRoute.copy(
+            schedule = RouteSchedule(
+                weekday = TimeWindowMinutes(startMinute = 5 * 60, endMinute = 23 * 60),
+            ),
+        )
+        val index   = TransitRouteIndex(version = "test", routes = listOf(closingRoute))
+        val tracker = LiveBusTracker()
+
+        // Wednesday 2026-08-19 22:50 Bogotá (10 min before close -> ClosingSoon)
+        val closingInstant = LocalDateTime(2026, 8, 19, 22, 50)
+            .toInstant(BogotaTransitCalendar.bogotaTimeZone)
+        val closingEpochSec    = closingInstant.epochSeconds
+        val closingEpochMillis = closingInstant.toEpochMilliseconds()
+
+        tracker.ingestPositions(
+            snapshot = GtfsRtPositionsSnapshot(
+                headerTimestampSeconds = closingEpochSec,
+                fetchedAtEpochMillis = closingEpochMillis,
+                vehicles = listOf(
+                    rawVehicle("bus-rear",  "gtfs-b75", -74.0700, 4.6020, closingEpochSec),
+                    rawVehicle("bus-front", "gtfs-b75", -74.0700, 4.6150, closingEpochSec),
+                ),
+            ),
+            activeRouteIds = setOf(closingRoute.id),
+            routeIndex = index,
+            directory = directory,
+        )
+
+        val state = tracker.projectState(
+            activeRouteIds = setOf(closingRoute.id),
+            nowEpochMillis = closingEpochMillis + 5_000L,
+            directory = directory,
+            isLoading = false,
+            isRefreshing = false,
+            errorMessage = null,
+            selectedVehicleId = null,
+            isCustomServer = false,
+            routeIndex = index,
+        )
+
+        assertEquals(2, state.liveBusCountByRouteId[closingRoute.id])
+        val rear  = state.buses.first { it.vehicleId == "bus-rear" }
+        val front = state.buses.first { it.vehicleId == "bus-front" }
+        assertTrue(rear.isLastBusOfDay)
+        assertFalse(front.isLastBusOfDay)
+
+        val bundle = LiveBusGeoJson.buildBundle(
+            buses = state.buses,
+            selectedVehicleId = null,
+        )
+        assertTrue(bundle.markersJson.contains("\"isLastBusOfDay\":true"))
+        assertTrue(bundle.markersJson.contains(" · Último"))
+        assertTrue(bundle.bodiesJson.contains("\"isLastBusOfDay\":true"))
     }
 
     private fun buildNorthboundCorridorFixture(): Triple<TransitStopDirectory, TransitRouteIndex, TransitRoute> {

@@ -27,6 +27,8 @@ import androidx.compose.material.icons.rounded.CenterFocusStrong
 import androidx.compose.material.icons.rounded.LocationSearching
 import androidx.compose.material.icons.rounded.LocationDisabled
 import androidx.compose.material.icons.rounded.MyLocation
+import androidx.compose.material.icons.outlined.PedalBike
+import androidx.compose.material.icons.rounded.PedalBike
 import androidx.compose.material.icons.outlined.PinDrop
 import androidx.compose.material.icons.rounded.PinDrop
 import androidx.compose.material.icons.outlined.Layers
@@ -116,6 +118,7 @@ import com.feraxhp.tlr.ui.components.map.TransitSelectionOverlay
 import com.feraxhp.tlr.ui.components.map.InactiveLiveRoutesPill
 import com.feraxhp.tlr.ui.components.map.TransitSyncStatusPill
 import com.feraxhp.tlr.ui.components.map.LiveFeedFreshnessPill
+import com.feraxhp.tlr.ui.components.map.CicloviaInfoDialog
 import com.feraxhp.tlr.ui.components.map.FollowingBusPill
 import com.feraxhp.tlr.ui.components.map.MapTopAppBar
 import com.feraxhp.tlr.transit.favorites.FavoriteCandidate
@@ -124,6 +127,7 @@ import com.feraxhp.tlr.map.location.rememberIsOnline
 import com.feraxhp.tlr.map.style.INTERACTIVE_LIVE_BUS_LAYER_IDS
 import com.feraxhp.tlr.map.style.INTERACTIVE_TRANSIT_LAYER_IDS
 import com.feraxhp.tlr.map.style.INTERACTIVE_TM_LAYER_IDS
+import com.feraxhp.tlr.map.style.CicloviaCorridorsLayer
 import com.feraxhp.tlr.map.style.DefaultParkGreenSeed
 import com.feraxhp.tlr.map.style.TransitOverlayConfig
 import com.feraxhp.tlr.map.style.LiveBusLayers
@@ -134,6 +138,7 @@ import com.feraxhp.tlr.transit.SelectionCameraBounds
 import com.feraxhp.tlr.transit.InspectedRouteStop
 import com.feraxhp.tlr.transit.ActiveJourneyStop
 import com.feraxhp.tlr.map.location.UserLocation
+import com.feraxhp.tlr.transit.CicloviaOverride
 import com.feraxhp.tlr.transit.PointSearchRole
 import com.feraxhp.tlr.viewModel.LocalMapVM
 import com.feraxhp.tlr.map.buildMapUiOptions
@@ -189,6 +194,11 @@ fun MapScreen(
     val favorites by mapVM.favorites.collectAsStateWithLifecycle()
     val activeFavoriteJourney by mapVM.activeFavoriteJourney.collectAsStateWithLifecycle()
     val recalculatingFavorite by mapVM.recalculatingFavorite.collectAsStateWithLifecycle()
+    val cicloviaStatus by mapVM.cicloviaStatus.collectAsStateWithLifecycle()
+    val cicloviaCorridorsGeoJson by mapVM.cicloviaCorridorsGeoJson.collectAsStateWithLifecycle()
+    val routeOperatingStatuses by mapVM.routeOperatingStatuses.collectAsStateWithLifecycle()
+    val favoriteServiceAlerts by mapVM.favoriteServiceAlerts.collectAsStateWithLifecycle()
+    val hideOutOfServiceJourneys by mapVM.hideOutOfServiceJourneys.collectAsStateWithLifecycle()
 
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner, mapVM) {
@@ -223,6 +233,7 @@ fun MapScreen(
 
     var sheetHeightDp        by remember { mutableStateOf(0.dp) }
     var isSearchActive       by remember { mutableStateOf(false) }
+    var showCicloviaDialog   by remember { mutableStateOf(false) }
     var contextMenuRequest   by remember { mutableStateOf<FavoriteContextMenuRequest?>(null) }
     var askedLocationOnEnter by rememberSaveable { mutableStateOf(false) }
     var pendingCenterOnUser  by remember { mutableStateOf(false) }
@@ -369,6 +380,13 @@ fun MapScreen(
         baseStyle = baseStyle,
         initialCameraPosition = BogotaMapConfig.initialCameraPosition,
     ) {
+        if (cicloviaStatus.isEffectiveActive && cicloviaCorridorsGeoJson.isNotEmpty()) {
+            CicloviaCorridorsLayer(
+                corridorsGeoJson = cicloviaCorridorsGeoJson,
+                isDark = isDark,
+            )
+        }
+
         TransitLayers(
             bundle = transitBundle,
             colors = transitColors,
@@ -955,13 +973,27 @@ fun MapScreen(
                 )
             }
 
+            StaggeredMapControl(visible = showRightControls, delayMillis = 110) {
+                MapLayerToggleButton(
+                    checked = cicloviaStatus.isEffectiveActive,
+                    onToggle = mapVM::toggleCicloviaMode,
+                    checkedIcon = Icons.Rounded.PedalBike,
+                    uncheckedIcon = Icons.Outlined.PedalBike,
+                    contentDescription = if (cicloviaStatus.isEffectiveActive) {
+                        "Desactivar modo Ciclovía"
+                    } else {
+                        "Activar modo Ciclovía"
+                    },
+                )
+            }
+
             val locationReady = locationController.hasPermission && locationController.isLocationEnabled
             val locationIcon  = when {
                 !locationReady                       -> Icons.Rounded.LocationDisabled
                 locationController.location != null  -> Icons.Rounded.MyLocation
                 else                                 -> Icons.Rounded.LocationSearching
             }
-            StaggeredMapControl(visible = showRightControls, delayMillis = 110) {
+            StaggeredMapControl(visible = showRightControls, delayMillis = 165) {
                 MapLayerToggleButton(
                     checked = locationReady && (locationController.location != null),
                     onToggle = ::onMyLocationClick,
@@ -972,7 +1004,7 @@ fun MapScreen(
                 )
             }
 
-            StaggeredMapControl(visible = showRightControls, delayMillis = 165) {
+            StaggeredMapControl(visible = showRightControls, delayMillis = 220) {
                 MapLayerToggleButton(
                     checked = selectionState.pointSearch.isActive,
                     onToggle = mapVM::togglePointSearchMode,
@@ -983,7 +1015,7 @@ fun MapScreen(
             }
 
             val is3dTilted = mapState.cameraPosition.pitch >= PITCH_3D_THRESHOLD
-            StaggeredMapControl(visible = showRightControls, delayMillis = 220) {
+            StaggeredMapControl(visible = showRightControls, delayMillis = 275) {
                 MapCameraDimensionButton(
                     is3d = is3dTilted,
                     onToggle = {
@@ -1002,7 +1034,7 @@ fun MapScreen(
 
             StaggeredMapControl(
                 visible = showRightControls && (bounds != null),
-                delayMillis = 275,
+                delayMillis = 330,
                 collapseWhenHidden = true,
             ) {
                 MapLayerToggleButton(
@@ -1024,6 +1056,12 @@ fun MapScreen(
             transferAccentColor = transitColors.transferHighlight,
             originZoneColor = transitColors.originZone,
             sitpColor = transitColors.sitp,
+            routeStatuses = routeOperatingStatuses,
+            activeFavoriteAlert = activeFavoriteJourney?.let { favoriteServiceAlerts[it.id] },
+            isCicloviaModeActive = cicloviaStatus.isEffectiveActive,
+            hideOutOfServiceJourneys = hideOutOfServiceJourneys,
+            onToggleHideOutOfServiceJourneys = mapVM::toggleHideOutOfServiceJourneys,
+            onActivateCicloviaMode = { mapVM.setCicloviaOverride(CicloviaOverride.FORCE_ON) },
             onTogglePinRoute = mapVM::togglePinRoute,
             onToggleShowAllRoutes = mapVM::toggleShowAllSingleStopRoutes,
             onSelectJourney = mapVM::selectJourney,
@@ -1112,6 +1150,10 @@ fun MapScreen(
                 nearbyStops = nearbyStops,
                 favorites = favorites,
                 isTmOnlyMode = selectionState.isTmOnlyMode,
+                cicloviaStatus = cicloviaStatus,
+                routeStatuses = routeOperatingStatuses,
+                favoriteAlerts = favoriteServiceAlerts,
+                onOpenCicloviaInfo = { showCicloviaDialog = true },
                 onBackClick = { navigator.pop() },
                 onOpenSearch = { isSearchActive = true },
                 onCloseSearch = {
@@ -1141,6 +1183,15 @@ fun MapScreen(
                 mapVM.replaceFavoriteJourney(id, journey)
             },
         )
+
+        if (showCicloviaDialog) {
+            CicloviaInfoDialog(
+                status = cicloviaStatus,
+                onToggleManualMode = mapVM::toggleCicloviaMode,
+                onResetToAuto = mapVM::resetCicloviaToAuto,
+                onDismiss = { showCicloviaDialog = false },
+            )
+        }
     }
 }
 

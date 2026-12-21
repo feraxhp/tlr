@@ -14,12 +14,14 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.Row
 import androidx.compose.material.icons.automirrored.rounded.DirectionsWalk
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.material.icons.Icons
@@ -30,6 +32,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 
+import com.feraxhp.tlr.transit.RouteOperatingStatus
+import com.feraxhp.tlr.transit.RouteVariantKind
 import com.feraxhp.tlr.transit.TransferHubGroup
 import com.feraxhp.tlr.transit.TransferLegGroup
 import com.feraxhp.tlr.transit.JourneyOption
@@ -42,14 +46,17 @@ internal fun DirectJourneyCard(
     journey: JourneyOption,
     isActiveOnMap: Boolean,
     isExplicitPick: Boolean,
+    routeStatuses: Map<String, RouteOperatingStatus> = emptyMap(),
     onCardClick: () -> Unit,
     onPillClick: () -> Unit,
     onCardLongClick: (() -> Unit)? = null,
     onPillLongClick: (() -> Unit)? = null,
 ) {
-    val colorScheme = MaterialTheme.colorScheme
-    val leg         = journey.legs.first()
-    val container   = if (isActiveOnMap) {
+    val colorScheme    = MaterialTheme.colorScheme
+    val leg            = journey.legs.first()
+    val status         = routeStatuses[leg.route.id]
+    val isOutOfService = status is RouteOperatingStatus.OutOfService
+    val container      = if (isActiveOnMap) {
         colorScheme.primaryContainer.copy(alpha = if (isExplicitPick) 0.65f else 0.35f)
     } else {
         colorScheme.surfaceContainer
@@ -75,73 +82,92 @@ internal fun DirectJourneyCard(
                 onLongClick = onCardLongClick,
             ),
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        Column(
+            verticalArrangement = Arrangement.spacedBy(6.dp),
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
         ) {
-            RouteColorPill(
-                shortName = leg.route.shortName,
-                colorHex = leg.route.colorHex,
-                onClick = onPillClick,
-                onLongClick = onPillLongClick,
-            )
-
-            Column(
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-                modifier = Modifier.weight(1f),
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier.graphicsLayer { alpha = if (isOutOfService) 0.60f else 1f },
             ) {
-                Text(
-                    text = leg.route.longName.ifBlank { leg.route.shortName },
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+                RouteColorPill(
+                    shortName = leg.route.shortName,
+                    colorHex = leg.route.colorHex,
+                    onClick = onPillClick,
+                    onLongClick = onPillLongClick,
                 )
 
-                val meta = buildString {
-                    append(formatStopCount(journey.totalStops))
-                    append(" · ")
-                    append(formatDistance(journey.totalDistanceMeters))
-                    if (!leg.boardingWagonHint.isNullOrBlank()) {
-                        append(" · Vagón ")
-                        append(leg.boardingWagonHint)
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text(
+                        text = leg.route.longName.ifBlank { leg.route.shortName },
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+
+                    val meta = buildString {
+                        append(formatStopCount(journey.totalStops))
+                        append(" · ")
+                        append(formatDistance(journey.totalDistanceMeters))
+                        if (!leg.boardingWagonHint.isNullOrBlank()) {
+                            append(" · Vagón ")
+                            append(leg.boardingWagonHint)
+                        }
+                    }
+                    Text(
+                        text = meta,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+
+                    if (leg.route.activeVariantKind != RouteVariantKind.REGULAR) {
+                        RouteVariantChip(variantKind = leg.route.activeVariantKind)
+                    }
+
+                    if (journey.usesNearbyOrigin) {
+                        WalkSegmentNote(
+                            text = "Camina ${formatExactMeters(journey.departureWalkMeters)} hasta ${journey.departureStopName.orEmpty()}",
+                        )
+                    }
+
+                    if (journey.usesNearbyDestination) {
+                        WalkSegmentNote(
+                            text = "Camina ${formatExactMeters(journey.arrivalWalkMeters)} desde ${journey.arrivalStopName.orEmpty()}",
+                        )
                     }
                 }
-                Text(
-                    text = meta,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
 
-                if (journey.usesNearbyOrigin) {
-                    WalkSegmentNote(
-                        text = "Camina ${formatExactMeters(journey.departureWalkMeters)} hasta ${journey.departureStopName.orEmpty()}",
-                    )
+                if (status is RouteOperatingStatus.ClosingSoon) {
+                    RouteServiceStatusBadge(status = status)
                 }
 
-                if (journey.usesNearbyDestination) {
-                    WalkSegmentNote(
-                        text = "Camina ${formatExactMeters(journey.arrivalWalkMeters)} desde ${journey.arrivalStopName.orEmpty()}",
+                if (isExplicitPick) {
+                    SmallInfoChip(
+                        icon = Icons.Rounded.CheckCircle,
+                        label = "Usar viaje",
+                        containerColor = colorScheme.primary,
+                        contentColor = colorScheme.onPrimary,
+                    )
+                } else if (isActiveOnMap) {
+                    Icon(
+                        imageVector = Icons.Rounded.CheckCircle,
+                        contentDescription = "Visible en el mapa",
+                        tint = colorScheme.primary,
+                        modifier = Modifier.size(20.dp),
                     )
                 }
             }
 
-            if (isExplicitPick) {
-                SmallInfoChip(
-                    icon = Icons.Rounded.CheckCircle,
-                    label = "Usar viaje",
-                    containerColor = colorScheme.primary,
-                    contentColor = colorScheme.onPrimary,
-                )
-            } else if (isActiveOnMap) {
-                Icon(
-                    imageVector = Icons.Rounded.CheckCircle,
-                    contentDescription = "Visible en el mapa",
-                    tint = colorScheme.primary,
-                    modifier = Modifier.size(20.dp),
+            if (isOutOfService) {
+                OutOfServiceJourneyBanner(
+                    text = "Fuera de servicio · No se puede seguir a esta hora (${status.badgeText.lowercase()})",
                 )
             }
         }
@@ -159,12 +185,18 @@ internal fun TransferHubCard(
     isActiveOnMap: Boolean,
     isExplicitPick: Boolean,
     transferAccentColor: Color,
+    routeStatuses: Map<String, RouteOperatingStatus> = emptyMap(),
     onCardClick: () -> Unit,
     onPillClick: (String) -> Unit,
     onCardLongClick: (() -> Unit)? = null,
     onPillLongClick: ((TransitRoute) -> Unit)? = null,
 ) {
     val colorScheme = MaterialTheme.colorScheme
+    val hasUnavailableStage = group.legGroups.any { legGroup ->
+        legGroup.routes.isNotEmpty() && legGroup.routes.all { route ->
+            routeStatuses[route.id]?.isOutOfService == true
+        }
+    }
     val container   = if (isActiveOnMap) {
         colorScheme.primaryContainer.copy(alpha = 0.48f)
     } else {
@@ -197,7 +229,9 @@ internal fun TransferHubCard(
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .graphicsLayer { alpha = if (hasUnavailableStage) 0.65f else 1f },
             ) {
                 Icon(
                     imageVector = Icons.Rounded.SwapHoriz,
@@ -237,6 +271,12 @@ internal fun TransferHubCard(
                 }
             }
 
+            if (hasUnavailableStage) {
+                OutOfServiceJourneyBanner(
+                    text = "No se puede seguir a esta hora · Alguna etapa está fuera de servicio",
+                )
+            }
+
             if (group.usesNearbyOrigin) {
                 WalkSegmentNote(
                     text = "Camina ${formatExactMeters(group.departureWalkMeters)} hasta ${group.departureStopName.orEmpty()}",
@@ -255,10 +295,43 @@ internal fun TransferHubCard(
                 TransferLegGroupSection(
                     stageNumber = stageIdx + 1,
                     legGroup = legGroup,
+                    routeStatuses = routeStatuses,
                     onPillClick = onPillClick,
                     onPillLongClick = onPillLongClick,
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun OutOfServiceJourneyBanner(
+    text: String,
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    Surface(
+        shape = RoundedCornerShape(8.dp),
+        color = colorScheme.errorContainer,
+        contentColor = colorScheme.onErrorContainer,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Schedule,
+                contentDescription = null,
+                modifier = Modifier.size(14.dp),
+            )
+            Text(
+                text = text,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
     }
 }
@@ -294,6 +367,7 @@ private fun WalkSegmentNote(
 private fun TransferLegGroupSection(
     stageNumber: Int,
     legGroup: TransferLegGroup,
+    routeStatuses: Map<String, RouteOperatingStatus>,
     onPillClick: (String) -> Unit,
     onPillLongClick: ((TransitRoute) -> Unit)? = null,
 ) {
@@ -318,13 +392,18 @@ private fun TransferLegGroupSection(
             modifier = Modifier.fillMaxWidth(),
         ) {
             legGroup.routes.forEach { route ->
-                RouteColorPill(
-                    shortName = route.shortName,
-                    colorHex = route.colorHex,
-                    compact = true,
-                    onClick = { onPillClick(route.id) },
-                    onLongClick = onPillLongClick?.let { handler -> { handler(route) } },
-                )
+                val isOutOfService = routeStatuses[route.id]?.isOutOfService == true
+                androidx.compose.foundation.layout.Box(
+                    modifier = Modifier.graphicsLayer { alpha = if (isOutOfService) 0.42f else 1f },
+                ) {
+                    RouteColorPill(
+                        shortName = route.shortName,
+                        colorHex = route.colorHex,
+                        compact = true,
+                        onClick = { onPillClick(route.id) },
+                        onLongClick = onPillLongClick?.let { handler -> { handler(route) } },
+                    )
+                }
             }
         }
     }

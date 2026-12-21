@@ -349,20 +349,43 @@ private fun buildExactMergedRoute(variants: List<CompactGtfsRouteDto>): TransitR
     }
 
     val variantGeometries = LinkedHashMap<String, RouteVariantGeometry>()
+    val cicloviaIds       = LinkedHashSet<String>()
+    val festivoIds        = LinkedHashSet<String>()
+    var mergedSchedule    = RouteSchedule.Empty
+    var cicloviaSched     = RouteSchedule.Empty
 
-    // Preserve secondary wagon hints and distinct polylines/stop lists (e.g. Ciclovía detours).
+    // Preserve schedules, variant classifications, secondary wagon hints, and distinct
+    // polylines/stop lists (e.g. Ciclovía detours and Festivo variants).
     variants.forEach { variant ->
-        if (variant === primary) return@forEach
-        val variantStops = variant.stops.mapNotNull(::parseStopToken)
-        variantStops.forEach { parsed ->
-            if ((parsed.wagonHint != null) && (parsed.stopKey in stopKeySet) && (parsed.stopKey !in wagonByStop)) {
-                wagonByStop[parsed.stopKey] = parsed.wagonHint
+        val variantSched = parseRouteSchedule(variant.schedule)
+        val variantKind  = classifyVariantKind(variant.longName)
+        mergedSchedule   = mergedSchedule.merge(variantSched)
+
+        if (variantKind == RouteVariantKind.CICLOVIA) {
+            cicloviaIds.add(variant.id)
+            cicloviaSched = cicloviaSched.merge(variantSched)
+        } else if (variantKind == RouteVariantKind.FESTIVO) {
+            festivoIds.add(variant.id)
+        }
+
+        val variantStops = if (variant === primary) parsedStops else variant.stops.mapNotNull(::parseStopToken)
+        if (variant !== primary) {
+            variantStops.forEach { parsed ->
+                if ((parsed.wagonHint != null) && (parsed.stopKey in stopKeySet) && (parsed.stopKey !in wagonByStop)) {
+                    wagonByStop[parsed.stopKey] = parsed.wagonHint
+                }
             }
         }
-        if (variant.polyline.isNotEmpty() && (variant.polyline != primary.polyline)) {
+
+        val shouldKeepVariantGeometry = (variantKind != RouteVariantKind.REGULAR) ||
+            ((variant !== primary) && variant.polyline.isNotEmpty() && (variant.polyline != primary.polyline))
+        if (shouldKeepVariantGeometry && variantStops.isNotEmpty()) {
             variantGeometries[variant.id] = RouteVariantGeometry(
                 stops = variantStops,
-                encodedPolyline = variant.polyline,
+                encodedPolyline = variant.polyline.ifEmpty { primary.polyline },
+                kind = variantKind,
+                schedule = variantSched,
+                longName = variant.longName.trim(),
             )
         }
     }
@@ -379,6 +402,10 @@ private fun buildExactMergedRoute(variants: List<CompactGtfsRouteDto>): TransitR
         stopKeySet = stopKeySet,
         wagonByStopKey = wagonByStop,
         variantGeometriesByGtfsId = variantGeometries,
+        schedule = mergedSchedule,
+        cicloviaSchedule = cicloviaSched.takeUnless { it.isEmpty },
+        cicloviaGtfsIds = cicloviaIds,
+        festivoGtfsIds = festivoIds,
     )
 }
 
@@ -422,21 +449,49 @@ private fun mergeChildIntoParent(
         }
     }
 
+    val childKind = classifyVariantKind(child.longName)
+    val mergedCicloviaIds = LinkedHashSet<String>(parent.cicloviaGtfsIds.size + child.cicloviaGtfsIds.size + 1).apply {
+        addAll(parent.cicloviaGtfsIds)
+        addAll(child.cicloviaGtfsIds)
+        if (childKind == RouteVariantKind.CICLOVIA) add(child.id)
+    }
+    val mergedFestivoIds = LinkedHashSet<String>(parent.festivoGtfsIds.size + child.festivoGtfsIds.size + 1).apply {
+        addAll(parent.festivoGtfsIds)
+        addAll(child.festivoGtfsIds)
+        if (childKind == RouteVariantKind.FESTIVO) add(child.id)
+    }
+
+    val mergedSchedule = parent.schedule.merge(child.schedule)
+    var mergedCicloviaSched = parent.cicloviaSchedule ?: RouteSchedule.Empty
+    if (child.cicloviaSchedule != null) {
+        mergedCicloviaSched = mergedCicloviaSched.merge(child.cicloviaSchedule)
+    }
+    if (childKind == RouteVariantKind.CICLOVIA) {
+        mergedCicloviaSched = mergedCicloviaSched.merge(child.schedule)
+    }
+
     val mergedGeometries = LinkedHashMap<String, RouteVariantGeometry>(
         parent.variantGeometriesByGtfsId.size + child.variantGeometriesByGtfsId.size + 1,
     ).apply {
         putAll(parent.variantGeometriesByGtfsId)
-        if (child.encodedPolyline.isNotEmpty() && (child.encodedPolyline != parent.encodedPolyline)) {
+        val shouldKeepChild = (childKind != RouteVariantKind.REGULAR) ||
+            (child.encodedPolyline.isNotEmpty() && (child.encodedPolyline != parent.encodedPolyline))
+        if (shouldKeepChild && child.stops.isNotEmpty()) {
             put(
                 child.id,
                 RouteVariantGeometry(
                     stops = child.stops,
-                    encodedPolyline = child.encodedPolyline,
+                    encodedPolyline = child.encodedPolyline.ifEmpty { parent.encodedPolyline },
+                    kind = childKind,
+                    schedule = child.schedule,
+                    longName = child.longName,
                 ),
             )
         }
         child.variantGeometriesByGtfsId.forEach { (gtfsId, geom) ->
-            if (geom.encodedPolyline.isNotEmpty() && (geom.encodedPolyline != parent.encodedPolyline)) {
+            val keep = (geom.kind != RouteVariantKind.REGULAR) ||
+                (geom.encodedPolyline.isNotEmpty() && (geom.encodedPolyline != parent.encodedPolyline))
+            if (keep && geom.stops.isNotEmpty()) {
                 put(gtfsId, geom)
             }
         }
@@ -447,6 +502,32 @@ private fun mergeChildIntoParent(
         aliasShortNames = mergedAliases,
         wagonByStopKey = mergedWagons,
         variantGeometriesByGtfsId = mergedGeometries,
+        schedule = mergedSchedule,
+        cicloviaSchedule = mergedCicloviaSched.takeUnless { it.isEmpty },
+        cicloviaGtfsIds = mergedCicloviaIds,
+        festivoGtfsIds = mergedFestivoIds,
+    )
+}
+
+private fun classifyVariantKind(longName: String): RouteVariantKind = when {
+    isCicloviaVariant(longName) -> RouteVariantKind.CICLOVIA
+    isFestivoVariant(longName)  -> RouteVariantKind.FESTIVO
+    else                        -> RouteVariantKind.REGULAR
+}
+
+private fun parseRouteSchedule(raw: Map<String, List<Int>>): RouteSchedule {
+    if (raw.isEmpty()) return RouteSchedule.Empty
+    fun parseBucket(key: String): TimeWindowMinutes? {
+        val pair = raw[key] ?: return null
+        if (pair.size < 2) return null
+        val start = pair[0]
+        val end   = pair[1]
+        return if (end >= start) TimeWindowMinutes(startMinute = start, endMinute = end) else null
+    }
+    return RouteSchedule(
+        weekday = parseBucket(ServiceDayType.WEEKDAY.gtfsKey),
+        saturday = parseBucket(ServiceDayType.SATURDAY.gtfsKey),
+        sundayHoliday = parseBucket(ServiceDayType.SUNDAY_HOLIDAY.gtfsKey),
     )
 }
 
