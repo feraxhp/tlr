@@ -14,8 +14,8 @@ android {
         targetSdk = 36
 
         applicationId = "com.feraxhp.tlr.androidApp"
-        versionCode = 2
-        versionName = "1.5.0"
+        versionCode = 3
+        versionName = "1.6.0"
     }
 
     compileOptions {
