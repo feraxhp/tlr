@@ -4,6 +4,10 @@ An open-source Android app to read **TuLlave** NFC transit cards and explore Bog
 
 Built with Kotlin and Compose Multiplatform (`:sharedUI` + `:androidApp`), styled dynamically with [`ktheme`](https://github.com/feraxhp/ktheme). Currently Android-only (NFC + MapLibre).
 
+| NFC reader | Live map & routes | Trip planner |
+| :---: | :---: | :---: |
+| <img src="docs/screenshots/home.png" alt="TuLlave NFC reader screen" width="230" /> | <img src="docs/screenshots/map-live.png" alt="Interactive Bogotá map with live GTFS-RT buses" width="230" /> | <img src="docs/screenshots/trip-planner.png" alt="TransMilenio trip planner" width="230" /> |
+
 ## Features
 
 - `NFC card reader`: scan a TuLlave card to check current balance, transaction history, and active transfer windows (remaining transfers and countdown).

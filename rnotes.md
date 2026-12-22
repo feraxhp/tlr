@@ -1,36 +1,41 @@
 ## Qué hay de nuevo
 
-- `*+` actualización automática del índice **GTFS** en 3 niveles para mantener al día los `route_id` rotados, rutas, horarios y festivos sin esperar a un nuevo APK
-- `*+` respaldo directo de `~13 KB` contra `GTFS.zip` de TransMilenio (leyendo solo `calendar_dates.txt` y `routes.txt` por _streaming_ parcial) cuando GitHub Pages no está disponible o va atrasado
-- `*+` píldora de aviso `Rutas posiblemente desactualizadas` en el mapa cuando fallan ambos orígenes estando con conexión, con reintento en un toque y opción para ocultarla
-- `*+` nuevo apartado **Índice de rutas GTFS** en `Configuración -> Datos del sistema` con versión activa, fuente (`Incluido`, `GitHub Pages` o `Parche`), botón `Forzar` (solo rutas, sin re-bajar los 7.500 paraderos) y `Limpiar caché`
-- `*+` _workflow_ diario independiente (`update-gtfs-index.yml`) con 4 ventanas programadas en hora Colombia (`4:30 a. m.`, `5:30 a. m.`, `7:30 a. m.` y `1:00 p. m.`) que publica el índice en GitHub Pages sin tocar ramas ni _Releases_
-- `*!` refresco inmediato de buses en vivo al aterrizar una actualización o parche GTFS (limpiando `ETag`/`Content-Length`) para reflejar al instante los nuevos `route_id`
-- `*!` reintento automático de sincronización al recuperar conexión (`offline -> online`) y corte GTFS incluido actualizado a `2026-12-21` (corrige rutas rotadas como `MK86`, `F19`, `C19`, `KZ63` y `P85-M85`)
+- `*+` optimización del APK de _release_ (`~76 MB` -> `~15 MB`, **-80 %**) activando `R8`, compresión de librerías nativas `.so`, filtrado de idiomas (`es`, `en`) y empaquetado exclusivo para arquitecturas ARM (`arm64-v8a` y `armeabi-v7a`)
+- `*+` soporte para **horarios partidos** (rutas de hora pico como `B27`, `H27`, `B46`, `S46`, `C30`, `G30`, `G45` y `S45`): ahora la app detecta los huecos sin operación al mediodía, marca la ruta como `Fuera de servicio` hasta el bloque de la tarde y muestra ambos rangos en la tarjeta de horario
+- `*+` conservación de alias de `route_id` históricos en el índice **GTFS** (generador y cliente) para seguir mostrando buses en vivo incluso cuando TransMilenio publica IDs nuevos en `GTFS.zip` pero su _feed_ en tiempo real mantiene los anteriores
+- `*+` promoción automática desde el parche ligero (`~13 KB`) hacia el índice completo de **GitHub Pages** cada 15 min en cuanto se publica la misma versión o una más reciente
+- `*!` corrección de la posición estimada de buses en vivo: el límite ahora aplica sobre **3 rutas únicas** activas (en lugar de 3 vehículos totales), con ajuste por dirección en corredores bidireccionales, anclaje al _timestamp_ real de cada vehículo y borde de contraste en la estela punteada
+- `*!` corrección de la alineación horizontal en el gesto _Predictive Back_ de `Configuración`, eliminando el desplazamiento lateral y sincronizando el retorno de la barra flotante con el progreso real del gesto
+- `*!` división interna de `MapVM` en 5 controladores especializados (`MapSelectionController`, `MapTransitDataController`, `MapPointSearchController`, `MapSearchEngine` y `MapFavoritesController`) acompañada de pruebas unitarias para flujos normales y casos borde
 
 ---
 
-### Actualización automática GTFS en 3 niveles
+### APK un 80 % más ligero
 
-TransMilenio puede rotar los `route_id` numéricos de ciertas rutas en su publicación diaria de `GTFS.zip`, haciendo que buses en tiempo real dejen de coincidir con el índice incluido en el APK. Ahora la app resuelve esto en segundo plano con 3 niveles de respaldo:
+Se activaron `isMinifyEnabled` y `isShrinkResources` con reglas quirúrgicas de `R8` (preservando la carga JNI de **MapLibre**), junto con `useLegacyPackaging = true` para comprimir las librerías nativas `.so` y recorte de ABIs a ARM (`arm64-v8a`, `armeabi-v7a`) e idiomas (`es`, `en`).
 
-1. **GitHub Pages (índice completo):** consulta `meta.json` (`~300 B`) y, si detecta una versión más reciente o un _hotfix_ del mismo día (`gtfsLastModified`), descarga el índice compacto completo (`~400 KB` gzip) y lo persiste localmente.
-2. **Parche ligero directo (`~13 KB`):** si GitHub Pages falla o está desactualizado respecto a la fecha de hoy en Bogotá, consulta `manifest.json` de TransMilenio y abre un _stream_ parcial de `GTFS.zip` (con tope estricto de `512 KB`) para extraer únicamente `calendar_dates.txt` y `routes.txt`, parcheando en caliente los nuevos `route_id` y festivos sin bajar los `~115 MB` del ZIP completo.
-3. **Alerta en pantalla:** si fallan ambos niveles estando con internet, aparece una píldora discreta en la parte superior del mapa avisando que las rutas pueden estar desactualizadas y ofreciendo reintentar al instante.
+El tamaño del APK firmado baja de `~76 MB` a `~15 MB` sin afectar el rendimiento en pantalla ni la carga del mapa vectorial o Room.
+
+---
+
+### Horarios partidos y estabilidad en buses en vivo
+
+Las rutas de hora pico con dos turnos al día (como `B27`, que opera `5:00 a. m. – 10:22 a. m.` y `4:00 p. m. – 9:14 p. m.`) antes se colapsaban en un único rango continuo y figuraban como activas sin buses durante el mediodía. Ahora el índice GTFS conserva cada bloque operativo por separado (`hs`, retrocompatible con versiones anteriores) para reflejar con precisión cuándo están fuera de servicio y a qué hora reabren.
+
+Además, el índice preserva los `aliases` históricos de `route_id` cuando TransMilenio rota IDs en `GTFS.zip` pero el _feed_ **GTFS-Realtime** sigue reportando los anteriores, evitando falsos `Sin buses activos`.
+
+También se corrigió la predicción de posición estimada: antes se desactivaba al superar 3 vehículos visibles en total; ahora se mantiene activa mientras haya hasta **3 rutas únicas** en seguimiento (por ejemplo `K86`, `60` y `T25`), evita saltos a la calzada contraria en rutas de ida y vuelta, usa el _timestamp_ real del reporte de cada bus para no retroceder entre consultas y agrega contorno de contraste a la línea punteada.
 
 > [!note]
-> Al recuperar la conexión después de estar _offline_ (túnel, sótano o modo avión), la app reintenta la sincronización automáticamente antes de mostrar la alerta.
+> Si la app entra en respaldo con el parche parcial de `~13 KB`, ahora verifica cada 15 minutos si el índice completo de GitHub Pages ya está al día y realiza el cambio automáticamente en segundo plano.
 
 ---
 
-### Control desde Configuración y buses en vivo
+### Gesto _Predictive Back_ en Configuración
 
-En `Configuración -> Datos del sistema` ahora aparece **Índice de rutas GTFS**, donde se puede consultar la fecha de corte activa, la fuente en uso y forzar una descarga real (con `Cache-Control: no-cache`) o limpiar la caché para volver al corte incluido en la app.
-
-> [!tip]
-> Si ya tienes una ruta abierta en el mapa cuando termina de descargarse un índice nuevo o un parche de `~13 KB`, los buses en vivo se refrescan solos de inmediato sin esperar al siguiente ciclo de actualización.
+Al deslizar para volver desde `Configuración` (desde el borde izquierdo o derecho), el contenedor ya no se desplaza lateralmente: colapsa centrado exactamente sobre el botón de engranaje y sincroniza la reaparición y rebote del `FloatingNavBar` según el porcentaje real del gesto.
 
 by @feraxhp
 
 ---
-**Full Changelog**: https://github.com/feraxhp/tlr/compare/v1.6.0...v1.6.1
+**Full Changelog**: https://github.com/feraxhp/tlr/compare/v1.16.1...v1.7.0
