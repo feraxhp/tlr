@@ -407,6 +407,110 @@ class GtfsIndexSyncServiceTest {
         assertEquals("KZ63", restarted.index.resolveRoute("14146")?.shortName)
     }
 
+    @Test
+    fun partialPatchKeepsRetryingGitHubPagesAndUpgradesToSameVersionFullIndex() = runTest {
+        val storage = InMemoryGtfsCacheStorage()
+        var nowMs   = 1_000_000L
+        var metaCalls  = 0
+        var indexCalls = 0
+        var lastMetaBypass  = false
+        var lastIndexBypass = false
+
+        var currentMeta = GtfsPublishedMeta(
+            version = "20261221",
+            gtfsLastModified = "2026-12-21T04:20:00-05:00",
+            routeCount = 5,
+        )
+
+        val partialRoutes = """
+            agency_id,route_id,route_short_name,route_long_name
+            6,13522,MK86,MK86 Hda Santa Barbara || Aeropuerto
+            1,14175,F19,Banderas
+        """.trimIndent()
+
+        val dynamicClient = object : GtfsRemoteClient {
+            override suspend fun fetchPublishedMeta(bypassCache: Boolean): GtfsPublishedMeta {
+                metaCalls++
+                lastMetaBypass = bypassCache
+                return currentMeta
+            }
+
+            override suspend fun fetchPublishedIndexJson(bypassCache: Boolean): String {
+                indexCalls++
+                lastIndexBypass = bypassCache
+                return SAMPLE_NEWER_INDEX_JSON
+            }
+
+            override suspend fun fetchUpstreamManifest(): GtfsUpstreamManifestInfo =
+                GtfsUpstreamManifestInfo(
+                    version = "20261222",
+                    lastModified = "2026-12-22T05:35:55-05:00",
+                )
+
+            override suspend fun fetchPartialZipEntries(maxBytes: Long): GtfsPartialZipEntries =
+                GtfsPartialZipEntries(
+                    routesTxt = partialRoutes,
+                    calendarDatesTxt = "service_id,date,exception_type\n4,20261225,1\n",
+                    bytesRead = 12_980L,
+                )
+        }
+
+        val service = GtfsIndexSyncService(
+            cacheStorage = storage,
+            remoteClient = dynamicClient,
+            bundledLoader = { parseTransitRouteIndexJson(SAMPLE_BASE_INDEX_JSON) },
+            bogotaTodayProvider = { LocalDate(2026, 12, 22) },
+            nowMillisProvider = { nowMs },
+            minValidFullRoutes = 1,
+            minValidPatchRoutes = 1,
+        )
+
+        val initial = service.loadInitialIndex().index
+
+        // 1. GitHub Pages is still on 20261221 -> falls back to Tier 2 partial ZIP for 20261222.
+        val patched = service.syncIfNeeded(currentIndex = initial, force = false)
+        assertTrue(patched.updated)
+        assertEquals(GtfsIndexSource.PARTIAL_PATCH, assertIs<GtfsSyncStatus.UpToDate>(patched.status).source)
+        assertEquals(1, metaCalls)
+        assertEquals(0, indexCalls)
+
+        // 2. 10 minutes later (< 15 min throttle) -> does not hit network yet.
+        nowMs += 10L * 60L * 1_000L
+        val throttled = service.syncIfNeeded(currentIndex = patched.index, force = false)
+        assertFalse(throttled.updated)
+        assertEquals(1, metaCalls)
+
+        // 3. 16 minutes after step 1 -> retries GitHub Pages with bypassCache=true, still 20261221 -> stays on patch.
+        nowMs += 6L * 60L * 1_000L
+        val stillOld = service.syncIfNeeded(currentIndex = patched.index, force = false)
+        assertFalse(stillOld.updated)
+        assertEquals(2, metaCalls)
+        assertTrue(lastMetaBypass)
+        assertEquals(0, indexCalls)
+        assertEquals(GtfsIndexSource.PARTIAL_PATCH, assertIs<GtfsSyncStatus.UpToDate>(stillOld.status).source)
+
+        // 4. 16 minutes later, GitHub Pages publishes exact same 20261222 / 05:35:55 -> upgrades to REMOTE_FULL!
+        nowMs += 16L * 60L * 1_000L
+        currentMeta = GtfsPublishedMeta(
+            version = "20261222",
+            gtfsLastModified = "2026-12-22T05:35:55-05:00",
+            routeCount = 2,
+        )
+        val upgraded = service.syncIfNeeded(currentIndex = patched.index, force = false)
+        assertTrue(upgraded.updated)
+        assertEquals(3, metaCalls)
+        assertEquals(1, indexCalls)
+        assertTrue(lastIndexBypass)
+        assertEquals(GtfsIndexSource.REMOTE_FULL, assertIs<GtfsSyncStatus.UpToDate>(upgraded.status).source)
+        assertEquals("MK86", upgraded.index.resolveRoute("13522")?.shortName)
+        assertEquals("F19", upgraded.index.resolveRoute("14175")?.shortName)
+
+        // 5. Cold restart loads REMOTE_FULL over the superseded cached partial patch.
+        val reloaded = service.loadInitialIndex()
+        assertEquals(GtfsIndexSource.REMOTE_FULL, reloaded.source)
+        assertEquals("20261222", reloaded.index.version)
+    }
+
     private class FakeGtfsRemoteClient(
         private val publishedMeta: Result<GtfsPublishedMeta>,
         private val publishedIndexJson: Result<String> = Result.failure(IllegalStateException("Not configured")),

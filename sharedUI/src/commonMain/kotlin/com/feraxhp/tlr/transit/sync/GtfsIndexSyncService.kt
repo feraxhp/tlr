@@ -40,6 +40,7 @@ private const val DEFAULT_MIN_VALID_FULL_ROUTES  = 500
 private const val DEFAULT_MIN_VALID_PATCH_ROUTES = 100
 private const val SYNC_THROTTLE_UP_TO_DATE_MS    = 6L * 60L * 60L * 1_000L
 private const val SYNC_THROTTLE_STALE_RETRY_MS   = 30L * 60L * 1_000L
+private const val SYNC_THROTTLE_PATCH_UPGRADE_MS = 15L * 60L * 1_000L
 
 private val MANIFEST_DATE_REGEX = Regex("(\\d{4})-(\\d{2})-(\\d{2})")
 
@@ -333,7 +334,11 @@ class GtfsIndexSyncService(
         if (!force && (lastVerifiedEpochMs > 0L)) {
             val elapsedMs      = nowMs - lastVerifiedEpochMs
             val isCurrentToday = !isGtfsVersionNewer(todayVersion, currentIndex.version)
-            val throttleMs     = if (isCurrentToday) SYNC_THROTTLE_UP_TO_DATE_MS else SYNC_THROTTLE_STALE_RETRY_MS
+            val throttleMs     = when {
+                activeSource == GtfsIndexSource.PARTIAL_PATCH -> SYNC_THROTTLE_PATCH_UPGRADE_MS
+                isCurrentToday                                -> SYNC_THROTTLE_UP_TO_DATE_MS
+                else                                          -> SYNC_THROTTLE_STALE_RETRY_MS
+            }
             if ((elapsedMs >= 0L) && (elapsedMs < throttleMs)) {
                 val upToDate = GtfsSyncStatus.UpToDate(
                     version = currentIndex.version,
@@ -362,7 +367,8 @@ class GtfsIndexSyncService(
         var tier1Error: String? = null
 
         val tier1Result = runCatching {
-            val meta = remoteClient.fetchPublishedMeta(bypassCache = force)
+            val isOnPartialPatch = workingSource == GtfsIndexSource.PARTIAL_PATCH
+            val meta = remoteClient.fetchPublishedMeta(bypassCache = force || isOnPartialPatch)
             val isFresher = isRemoteFresher(
                 remoteVersion = meta.version,
                 remoteLastModified = meta.gtfsLastModified,
@@ -370,9 +376,17 @@ class GtfsIndexSyncService(
                 activeLastModified = workingLastMod,
             )
             val isNotOlder = !isGtfsVersionNewer(workingIndex.version, meta.version)
-            if (isFresher || (force && isNotOlder)) {
-                val rawJson = remoteClient.fetchPublishedIndexJson(bypassCache = force)
-                val parsed  = parseTransitRouteIndexJson(rawJson)
+            val shouldUpgradeFromPatch = isOnPartialPatch && isRemoteSameOrFresher(
+                remoteVersion = meta.version,
+                remoteLastModified = meta.gtfsLastModified,
+                activeVersion = workingIndex.version,
+                activeLastModified = workingLastMod,
+            )
+            if (isFresher || shouldUpgradeFromPatch || (force && isNotOlder)) {
+                val rawJson = remoteClient.fetchPublishedIndexJson(
+                    bypassCache = force || shouldUpgradeFromPatch,
+                )
+                val parsed = parseTransitRouteIndexJson(rawJson)
                 if (parsed.routes.size < minValidFullRoutes) {
                     error("Published GTFS index failed sanity check (${parsed.routes.size} routes)")
                 }
@@ -389,7 +403,8 @@ class GtfsIndexSyncService(
                 didUpdate      = true
                 logger.i {
                     "Tier 1 synced full GTFS index v${merged.version} (${merged.routes.size} routes, " +
-                        "+$preservedCount preserved historical GTFS IDs, force=$force)"
+                        "+$preservedCount preserved historical GTFS IDs, " +
+                        "upgradedFromPatch=$shouldUpgradeFromPatch, force=$force)"
                 }
             } else {
                 logger.d { "Tier 1 meta.json v${meta.version} is already up to date with active v${workingIndex.version}" }
@@ -543,6 +558,26 @@ class GtfsIndexSyncService(
                 if (remoteLastModified.isNotBlank() && activeLastModified.isNotBlank()) {
                     return remoteLastModified > activeLastModified
                 }
+            }
+            return false
+        }
+
+        internal fun isRemoteSameOrFresher(
+            remoteVersion: String,
+            remoteLastModified: String,
+            activeVersion: String,
+            activeLastModified: String,
+        ): Boolean {
+            if (isRemoteFresher(remoteVersion, remoteLastModified, activeVersion, activeLastModified)) {
+                return true
+            }
+            val remoteNum = extractComparableVersionNumber(remoteVersion)
+            val activeNum = extractComparableVersionNumber(activeVersion)
+            if ((remoteNum != null) && (activeNum != null) && (remoteNum == activeNum)) {
+                if (remoteLastModified.isBlank() || activeLastModified.isBlank()) {
+                    return true
+                }
+                return remoteLastModified >= activeLastModified
             }
             return false
         }
