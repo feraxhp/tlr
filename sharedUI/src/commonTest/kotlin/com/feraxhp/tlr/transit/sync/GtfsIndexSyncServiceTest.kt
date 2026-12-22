@@ -314,6 +314,99 @@ class GtfsIndexSyncServiceTest {
         assertEquals("MK86", second.index.resolveRoute("13999")?.shortName)
     }
 
+    @Test
+    fun parseTransitRouteIndexJsonResolvesPublishedHistoricalAliasesAndCarriedStubs() {
+        val index = parseTransitRouteIndexJson(SAMPLE_INDEX_WITH_ALIASES_JSON)
+
+        assertEquals("20261222", index.version)
+        // Carried empty-stop stub (`13522`) is absorbed into canonical MK86 without losing stops.
+        val mk86 = index.resolveRoute("13522")
+        assertNotNull(mk86)
+        assertEquals("MK86", mk86.shortName)
+        assertTrue(mk86.stops.isNotEmpty())
+        assertEquals(mk86.id, index.resolveRoute("13179")?.id)
+
+        // Top-level historical alias (`14175`) resolves onto active F19 (`14049`).
+        val f19 = index.resolveRoute("14175")
+        assertNotNull(f19)
+        assertEquals("F19", f19.shortName)
+        assertEquals(f19.id, index.resolveRoute("14049")?.id)
+    }
+
+    @Test
+    fun preserveHistoricalRouteIdsFromKeepsOscillatingIdsAndCarriesVanishedRoutes() {
+        val yesterday = parseTransitRouteIndexJson(SAMPLE_YESTERDAY_OSCILLATION_JSON)
+        val today     = parseTransitRouteIndexJson(SAMPLE_TODAY_OSCILLATION_JSON)
+
+        // Before merge, today's dump dropped `13522` (MK86) and completely dropped `14146` (KZ63).
+        assertEquals(null, today.resolveRoute("13522"))
+        assertEquals(null, today.resolveRoute("14146"))
+
+        val merged = today.preserveHistoricalRouteIdsFrom(yesterday)
+
+        // Keeps today's version & newly introduced routes (`14049` F19, `13789` FZ63).
+        assertEquals("20261222", merged.version)
+        assertEquals("F19", merged.resolveRoute("14049")?.shortName)
+        assertEquals("FZ63", merged.resolveRoute("13789")?.shortName)
+
+        // Preserves yesterday's `13522` on MK86 and `14175` on F19.
+        val mk86 = merged.resolveRoute("13522")
+        assertNotNull(mk86)
+        assertEquals("MK86", mk86.shortName)
+        assertEquals(mk86.id, merged.resolveRoute("13179")?.id)
+        assertEquals("F19", merged.resolveRoute("14175")?.shortName)
+
+        // Carries forward vanished `14146 KZ63` even though `13679` (K63) still exists today,
+        // without stealing `13679` from today's standalone K63 route.
+        val kz63 = merged.resolveRoute("14146")
+        assertNotNull(kz63)
+        assertEquals("KZ63", kz63.shortName)
+        assertTrue(kz63.stops.isNotEmpty())
+        assertFalse("13679" in kz63.gtfsRouteIds)
+        assertEquals("K63", merged.resolveRoute("13679")?.shortName)
+    }
+
+    @Test
+    fun tier1UpdateAndColdRestartPreserveBundledHistoricalRouteIds() = runTest {
+        val storage = InMemoryGtfsCacheStorage()
+        val fakeClient = FakeGtfsRemoteClient(
+            publishedMeta = Result.success(
+                GtfsPublishedMeta(
+                    version = "20261222",
+                    gtfsLastModified = "2026-12-22T05:35:55-05:00",
+                    routeCount = 3,
+                ),
+            ),
+            publishedIndexJson = Result.success(SAMPLE_TODAY_OSCILLATION_JSON),
+        )
+
+        val service = GtfsIndexSyncService(
+            cacheStorage = storage,
+            remoteClient = fakeClient,
+            bundledLoader = { parseTransitRouteIndexJson(SAMPLE_YESTERDAY_OSCILLATION_JSON) },
+            bogotaTodayProvider = { LocalDate(2026, 12, 22) },
+            nowMillisProvider = { 1_000_000L },
+            minValidFullRoutes = 1,
+            minValidPatchRoutes = 1,
+        )
+
+        val initial = service.loadInitialIndex().index
+        val outcome = service.syncIfNeeded(currentIndex = initial, force = false)
+
+        assertTrue(outcome.updated)
+        assertEquals("20261222", outcome.index.version)
+        assertEquals("MK86", outcome.index.resolveRoute("13522")?.shortName)
+        assertEquals("KZ63", outcome.index.resolveRoute("14146")?.shortName)
+        assertEquals("F19", outcome.index.resolveRoute("14049")?.shortName)
+
+        // Cold restart loads cached 20261222 JSON and still preserves bundled 20261221 IDs.
+        val restarted = service.loadInitialIndex()
+        assertEquals(GtfsIndexSource.REMOTE_FULL, restarted.source)
+        assertEquals("20261222", restarted.index.version)
+        assertEquals("MK86", restarted.index.resolveRoute("13522")?.shortName)
+        assertEquals("KZ63", restarted.index.resolveRoute("14146")?.shortName)
+    }
+
     private class FakeGtfsRemoteClient(
         private val publishedMeta: Result<GtfsPublishedMeta>,
         private val publishedIndexJson: Result<String> = Result.failure(IllegalStateException("Not configured")),
@@ -379,6 +472,50 @@ class GtfsIndexSyncServiceTest {
           "routes": [
             {"id":"13522","s":"MK86","n":"MK86 Hda Santa Barbara || Aeropuerto","a":6,"c":"#D32F2F","p":["tm:6001","tm:6002"],"g":""},
             {"id":"14175","s":"F19","n":"Banderas","a":1,"c":"#E31E24","p":["tm:5001","tm:5002"],"g":""}
+          ]
+        }
+        """
+
+        private const val SAMPLE_INDEX_WITH_ALIASES_JSON = """
+        {
+          "version": "20261222",
+          "holidays": ["2026-12-25"],
+          "routes": [
+            {"id":"13179","s":"MK86","n":"MK86 Hda Santa Barbara || Aeropuerto","a":6,"c":"#D32F2F","p":["tm:6001","tm:6002"],"g":""},
+            {"id":"13522","s":"MK86","n":"MK86 Hda Santa Barbara || Aeropuerto","a":6,"c":"#D32F2F","p":[],"g":"","d":"20261221"},
+            {"id":"14049","s":"F19","n":"Banderas","a":1,"c":"#E31E24","p":["tm:5001","tm:5002"],"g":""}
+          ],
+          "aliases": [
+            {"id":"13522","s":"MK86","n":"MK86 Hda Santa Barbara || Aeropuerto","a":6,"d":"20261221"},
+            {"id":"14175","s":"F19","n":"Banderas","a":1,"d":"20261221"}
+          ]
+        }
+        """
+
+        private const val SAMPLE_YESTERDAY_OSCILLATION_JSON = """
+        {
+          "version": "20261221",
+          "holidays": ["2026-12-25"],
+          "routes": [
+            {"id":"13522","s":"MK86","n":"MK86 Hda Santa Barbara || Aeropuerto","a":6,"c":"#D32F2F","p":["tm:6001","tm:6002"],"g":""},
+            {"id":"14175","s":"F19","n":"Banderas","a":1,"c":"#E31E24","p":["tm:5001","tm:5002"],"g":""},
+            {"id":"14146","s":"KZ63","n":"K63 Quinta Paredes || Z63 Tibanica","a":6,"c":"#1976D2","p":["tm:7001","tm:7002","tm:7003"],"g":""},
+            {"id":"13679","s":"K63","n":"Quinta Paredes","a":6,"c":"#1976D2","p":["tm:7001","tm:7002"],"g":""},
+            {"id":"13680","s":"Z63","n":"Tibanica","a":6,"c":"#1976D2","p":["tm:7002","tm:7003"],"g":""}
+          ]
+        }
+        """
+
+        private const val SAMPLE_TODAY_OSCILLATION_JSON = """
+        {
+          "version": "20261222",
+          "holidays": ["2026-12-25"],
+          "routes": [
+            {"id":"13179","s":"MK86","n":"MK86 Hda Santa Barbara || Aeropuerto","a":6,"c":"#D32F2F","p":["tm:6001","tm:6002"],"g":""},
+            {"id":"14049","s":"F19","n":"Banderas","a":1,"c":"#E31E24","p":["tm:5001","tm:5002"],"g":""},
+            {"id":"13789","s":"FZ63","n":"F63 Pradera || Z63 Tibanica","a":6,"c":"#1976D2","p":["tm:7004","tm:7003"],"g":""},
+            {"id":"13679","s":"K63","n":"Quinta Paredes","a":6,"c":"#1976D2","p":["tm:7001","tm:7002"],"g":""},
+            {"id":"13680","s":"Z63","n":"Tibanica","a":6,"c":"#1976D2","p":["tm:7002","tm:7003"],"g":""}
           ]
         }
         """

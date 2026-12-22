@@ -14,10 +14,12 @@ from __future__ import annotations
 
 import argparse
 import csv
+import datetime
 import io
 import json
 import os
 import re
+import unicodedata
 import zipfile
 from collections import Counter, defaultdict
 from pathlib import Path
@@ -224,7 +226,11 @@ def build_index(
     out_json_path: Path,
     version_override: str | None = None,
     simplify_eps: float = 0.00002,
+    previous_index_paths: list[Path] | None = None,
+    carry_route_ttl_days: int = 14,
+    alias_ttl_days: int = 90,
 ) -> None:
+    previous_index_paths = previous_index_paths or []
     with zipfile.ZipFile(gtfs_zip_path) as z:
         version = detect_version(gtfs_zip_path, z, version_override)
         service_buckets, holidays = load_calendar_buckets(z)
@@ -464,22 +470,182 @@ def build_index(
             total_poly_chars += len(poly)
             agency_counts[rinfo["a"]] += 1
 
+    carried_count, out_aliases = merge_historical_indexes(
+        out_routes=out_routes,
+        current_version=version,
+        previous_index_paths=previous_index_paths,
+        carry_route_ttl_days=carry_route_ttl_days,
+        alias_ttl_days=alias_ttl_days,
+    )
+
     out_json_path.parent.mkdir(parents=True, exist_ok=True)
-    payload = {
+    payload: dict[str, object] = {
         "version": version,
         "holidays": holidays,
         "routes": out_routes,
     }
+    if out_aliases:
+        payload["aliases"] = out_aliases
+
     with out_json_path.open("w", encoding="utf-8") as fp:
         json.dump(payload, fp, ensure_ascii=False, separators=(",", ":"))
 
     size_kb = os.path.getsize(out_json_path) / 1024.0
     print(f"Wrote {out_json_path} ({size_kb:.1f} KB)")
     print(
-        f"Total routes={len(out_routes)} | With schedule={scheduled_routes} | "
+        f"Total routes={len(out_routes)} (carried={carried_count}) | "
+        f"Historical aliases={len(out_aliases)} | With schedule={scheduled_routes} | "
         f"By agency={dict(sorted(agency_counts.items()))} | "
         f"Stop refs={total_stops_refs:,} | Polyline chars={total_poly_chars:,}",
     )
+
+
+def _fold_variant_long_name(long_name: str) -> str:
+    nfd = unicodedata.normalize("NFD", long_name)
+    cleaned = "".join(ch for ch in nfd if not unicodedata.combining(ch))
+    cleaned = cleaned.replace(".", " ").lower()
+    cleaned = re.sub(r"\s+", " ", cleaned).strip()
+    if cleaned.endswith("ciclovia"):
+        cleaned = cleaned[:-len("ciclovia")].strip()
+    elif cleaned.endswith("festivo"):
+        cleaned = cleaned[:-len("festivo")].strip()
+    return cleaned
+
+
+def _parse_version_date(raw: str) -> datetime.date | None:
+    digits = "".join(ch for ch in str(raw or "") if ch.isdigit())
+    if len(digits) < 8:
+        return None
+    try:
+        return datetime.date(int(digits[:4]), int(digits[4:6]), int(digits[6:8]))
+    except ValueError:
+        return None
+
+
+def _version_age_days(seen_version: str, current_version: str) -> int:
+    seen_date = _parse_version_date(seen_version)
+    curr_date = _parse_version_date(current_version)
+    if seen_date is None or curr_date is None:
+        return 0
+    return max(0, (curr_date - seen_date).days)
+
+
+def merge_historical_indexes(
+    out_routes: list[dict],
+    current_version: str,
+    previous_index_paths: list[Path],
+    carry_route_ttl_days: int = 14,
+    alias_ttl_days: int = 90,
+) -> tuple[int, list[dict]]:
+    """
+    Preserves historical GTFS `route_id`s from previous index snapshots so TransMilenio's
+    oscillating static GTFS exports never blind live GTFS-RT buses still broadcasting
+    recently seen `route_id`s (e.g., `13522` for MK86 or `14146` for KZ63).
+
+    - Recently vanished routes (<= `carry_route_ttl_days`) are carried forward into `out_routes`
+      (as tiny ~90 B stub entries when an exact `(agency, shortName, normalizedLongName)` twin
+      exists today, or with full stops/geometry when the route code vanished completely),
+      keeping backward compatibility with older app releases.
+    - All vanished `route_id`s seen within `alias_ttl_days` are also published in top-level
+      `aliases` for long-lived dynamic aliasing on newer app releases.
+    """
+    if not previous_index_paths:
+        return 0, []
+
+    current_ids = {str(r["id"]) for r in out_routes}
+    exact_variant_keys = {
+        (int(r.get("a", 3)), str(r.get("s", "")).strip().upper(), _fold_variant_long_name(str(r.get("n", ""))))
+        for r in out_routes
+    }
+
+    best_carried_by_id: dict[str, tuple[str, dict]] = {}
+    best_alias_by_id: dict[str, tuple[str, dict]]   = {}
+
+    def record_alias(rid: str, short_name: str, long_name: str, agency_id: int, seen_ver: str) -> None:
+        if rid in current_ids or not rid or not short_name:
+            return
+        if _version_age_days(seen_ver, current_version) > alias_ttl_days:
+            return
+        prev = best_alias_by_id.get(rid)
+        if prev is None or seen_ver > prev[0]:
+            best_alias_by_id[rid] = (
+                seen_ver,
+                {
+                    "id": rid,
+                    "s": short_name,
+                    "n": long_name,
+                    "a": agency_id,
+                    "d": seen_ver,
+                },
+            )
+
+    for prev_path in previous_index_paths:
+        if not prev_path.exists():
+            continue
+        try:
+            prev_payload = json.loads(prev_path.read_text(encoding="utf-8"))
+        except Exception as err:
+            print(f"Warning: skipping unreadable previous index {prev_path}: {err}")
+            continue
+
+        prev_version = str(prev_payload.get("version", "")).strip()
+
+        for prev_route in prev_payload.get("routes", []):
+            rid        = str(prev_route.get("id", "")).strip()
+            short_name = str(prev_route.get("s", "")).strip()
+            long_name  = str(prev_route.get("n", "")).strip()
+            agency_id  = int(prev_route.get("a", 3))
+            seen_ver   = str(prev_route.get("d", "") or prev_version).strip()
+
+            if not rid or rid in current_ids:
+                continue
+
+            record_alias(rid, short_name, long_name, agency_id, seen_ver)
+
+            if _version_age_days(seen_ver, current_version) <= carry_route_ttl_days:
+                vkey = (agency_id, short_name.upper(), _fold_variant_long_name(long_name))
+                if vkey in exact_variant_keys:
+                    carried_entry = {
+                        "id": rid,
+                        "s": short_name,
+                        "n": long_name,
+                        "a": agency_id,
+                        "c": str(prev_route.get("c", "#1976D2")),
+                        "p": [],
+                        "d": seen_ver,
+                    }
+                elif prev_route.get("p"):
+                    carried_entry = dict(prev_route)
+                    carried_entry["d"] = seen_ver
+                else:
+                    carried_entry = None
+
+                if carried_entry is not None:
+                    prev_best = best_carried_by_id.get(rid)
+                    if prev_best is None or seen_ver > prev_best[0]:
+                        best_carried_by_id[rid] = (seen_ver, carried_entry)
+
+        for prev_alias in prev_payload.get("aliases", []):
+            rid        = str(prev_alias.get("id", "")).strip()
+            short_name = str(prev_alias.get("s", "")).strip()
+            long_name  = str(prev_alias.get("n", "")).strip()
+            agency_id  = int(prev_alias.get("a", 3))
+            seen_ver   = str(prev_alias.get("d", "") or prev_version).strip()
+            record_alias(rid, short_name, long_name, agency_id, seen_ver)
+
+    carried_entries = [entry for _, entry in best_carried_by_id.values()]
+    if carried_entries:
+        out_routes.extend(carried_entries)
+        out_routes.sort(key=lambda r: (int(r.get("a", 3)), str(r.get("s", "")), str(r.get("id", ""))))
+
+    out_aliases = [
+        entry
+        for _, entry in sorted(
+            best_alias_by_id.values(),
+            key=lambda item: (int(item[1]["a"]), str(item[1]["s"]), str(item[1]["id"])),
+        )
+    ]
+    return len(carried_entries), out_aliases
 
 
 def parse_args() -> argparse.Namespace:
@@ -510,6 +676,25 @@ def parse_args() -> argparse.Namespace:
         default=0.00002,
         help="Douglas-Peucker simplification epsilon in degrees (default: 0.00002 ~= 2.2 m in Bogota).",
     )
+    parser.add_argument(
+        "--merge-previous",
+        type=Path,
+        action="append",
+        default=[],
+        help="Previous transit_gtfs_index.json file(s) to preserve historical route_id aliases from.",
+    )
+    parser.add_argument(
+        "--carry-route-ttl-days",
+        type=int,
+        default=14,
+        help="Days to carry forward recently vanished route entries in `routes` (default: 14).",
+    )
+    parser.add_argument(
+        "--alias-ttl-days",
+        type=int,
+        default=90,
+        help="Days to keep historical route_id aliases in `aliases` (default: 90).",
+    )
     return parser.parse_args()
 
 
@@ -520,6 +705,9 @@ def main() -> int:
         out_json_path=args.out,
         version_override=args.version,
         simplify_eps=args.eps,
+        previous_index_paths=args.merge_previous,
+        carry_route_ttl_days=args.carry_route_ttl_days,
+        alias_ttl_days=args.alias_ttl_days,
     )
     return 0
 

@@ -234,10 +234,11 @@ class GtfsIndexSyncService(
     private val _syncInfo = MutableStateFlow(GtfsSyncInfo())
     val syncInfo: StateFlow<GtfsSyncInfo> = _syncInfo.asStateFlow()
 
-    private var activeVersion: String         = ""
-    private var activeSource: GtfsIndexSource = GtfsIndexSource.BUNDLED
-    private var activeLastModified: String    = ""
-    private var lastVerifiedEpochMs: Long     = 0L
+    private var bundledIndex: TransitRouteIndex? = null
+    private var activeVersion: String            = ""
+    private var activeSource: GtfsIndexSource    = GtfsIndexSource.BUNDLED
+    private var activeLastModified: String       = ""
+    private var lastVerifiedEpochMs: Long        = 0L
 
     /**
      * Loads the freshest locally available GTFS route index without touching the network:
@@ -246,6 +247,7 @@ class GtfsIndexSyncService(
      */
     suspend fun loadInitialIndex(): GtfsLoadResult {
         val bundled = bundledLoader()
+        bundledIndex = bundled
         var best    = bundled
         var source  = GtfsIndexSource.BUNDLED
         var lastMod = ""
@@ -264,10 +266,15 @@ class GtfsIndexSyncService(
                                 (extractComparableVersionNumber(cached.version) == extractComparableVersionNumber(best.version))
                             )
                     if (usable && isSameOrNewer) {
-                        best    = cached
+                        val merged = cached.preserveHistoricalRouteIdsFrom(bundled)
+                        val preservedCount = (merged.routeByGtfsId.keys - cached.routeByGtfsId.keys).size
+                        best    = merged
                         source  = GtfsIndexSource.REMOTE_FULL
                         lastMod = cachedMeta?.takeIf { it.version == cached.version }?.gtfsLastModified.orEmpty()
-                        logger.i { "Loaded cached remote GTFS index v${cached.version} (${cached.routes.size} routes)" }
+                        logger.i {
+                            "Loaded cached remote GTFS index v${cached.version} (${merged.routes.size} routes, " +
+                                "+$preservedCount preserved historical GTFS IDs)"
+                        }
                     }
                 }
                 .onFailure { err ->
@@ -369,13 +376,21 @@ class GtfsIndexSyncService(
                 if (parsed.routes.size < minValidFullRoutes) {
                     error("Published GTFS index failed sanity check (${parsed.routes.size} routes)")
                 }
+                var merged = parsed.preserveHistoricalRouteIdsFrom(workingIndex)
+                bundledIndex?.let { bundled ->
+                    merged = merged.preserveHistoricalRouteIdsFrom(bundled)
+                }
+                val preservedCount = (merged.routeByGtfsId.keys - parsed.routeByGtfsId.keys).size
                 cacheStorage.writeCachedIndexJson(rawJson)
                 cacheStorage.writeCachedMetaJson(syncJson.encodeToString(meta))
-                workingIndex   = parsed
+                workingIndex   = merged
                 workingSource  = GtfsIndexSource.REMOTE_FULL
                 workingLastMod = meta.gtfsLastModified
                 didUpdate      = true
-                logger.i { "Tier 1 synced full GTFS index v${parsed.version} (${parsed.routes.size} routes, force=$force)" }
+                logger.i {
+                    "Tier 1 synced full GTFS index v${merged.version} (${merged.routes.size} routes, " +
+                        "+$preservedCount preserved historical GTFS IDs, force=$force)"
+                }
             } else {
                 logger.d { "Tier 1 meta.json v${meta.version} is already up to date with active v${workingIndex.version}" }
             }
@@ -494,6 +509,7 @@ class GtfsIndexSyncService(
         activeLastModified  = ""
 
         val bundled = bundledLoader()
+        bundledIndex  = bundled
         activeVersion = bundled.version
         activeSource  = GtfsIndexSource.BUNDLED
         publishState(GtfsSyncStatus.UpToDate(version = bundled.version, source = GtfsIndexSource.BUNDLED))

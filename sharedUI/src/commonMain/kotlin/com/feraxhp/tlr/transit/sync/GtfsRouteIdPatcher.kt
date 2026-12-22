@@ -1,5 +1,8 @@
 package com.feraxhp.tlr.transit.sync
 
+import kotlin.math.abs
+import kotlinx.datetime.LocalDate
+import kotlinx.datetime.daysUntil
 import kotlinx.serialization.Serializable
 
 import com.feraxhp.tlr.transit.BogotaTransitCalendar
@@ -11,6 +14,8 @@ import com.feraxhp.tlr.transit.isFestivoVariant
 import com.feraxhp.tlr.transit.normalizeVariantLongName
 import com.feraxhp.tlr.transit.sharesPipeEndpoint
 
+
+private const val DEFAULT_CARRY_MISSING_ROUTE_MAX_DAYS = 14
 
 private val PATCH_HYPHEN_PAIR_REGEX = Regex("^([A-Z])(\\d+[A-Z]?)-([A-Z])(\\d+[A-Z]?)$")
 private val PATCH_TWO_LETTER_REGEX  = Regex("^([A-Z])([A-Z])(\\d+[A-Z]?)$")
@@ -195,6 +200,131 @@ fun TransitRouteIndex.applyRouteIdPatch(patch: GtfsRouteIdPatch): GtfsPatchApply
         addedRouteIdsCount = addedRouteIds,
         updatedHolidaysCount = addedHolidays,
     )
+}
+
+/**
+ * Preserves historical GTFS `route_id`s from [previousIndex] that disappeared in this snapshot
+ * (for example when TransMilenio's static `GTFS.zip` oscillates between alternate schedule dumps
+ * while the live GTFS-RT feed still broadcasts yesterday's numeric `route_id`s).
+ *
+ * First, every missing `gtfsRouteId` from [previousIndex] is aliased onto its matching canonical
+ * route in `this` via [applyRouteIdPatch] while keeping `this.version` and `this.holidayDates`.
+ * Next, when [carryMissingRoutes] is `true` and [previousIndex] is within [maxCarryAgeDays] of
+ * `this.version`, any canonical route from [previousIndex] that still has none of its
+ * `gtfsRouteIds` resolved in the patched index (and has non-empty stops) is carried forward so
+ * temporarily vanished routes remain searchable and trackable.
+ */
+fun TransitRouteIndex.preserveHistoricalRouteIdsFrom(
+    previousIndex: TransitRouteIndex,
+    carryMissingRoutes: Boolean = true,
+    maxCarryAgeDays: Int = DEFAULT_CARRY_MISSING_ROUTE_MAX_DAYS,
+): TransitRouteIndex {
+    if (routes.isEmpty() || previousIndex.routes.isEmpty()) return this
+
+    val missingHeaders = ArrayList<GtfsRouteHeader>()
+    val seenIds        = HashSet<String>(routeByGtfsId.keys)
+
+    previousIndex.routes.forEach { prevRoute ->
+        prevRoute.gtfsRouteIds.forEach { gtfsId ->
+            if (!seenIds.add(gtfsId)) return@forEach
+
+            val baseLongName = prevRoute.variantGeometriesByGtfsId[gtfsId]
+                ?.longName
+                ?.takeIf { it.isNotBlank() }
+                ?: prevRoute.longName
+            val variantLongName = when {
+                (gtfsId in prevRoute.cicloviaGtfsIds) && !isCicloviaVariant(baseLongName) ->
+                    "$baseLongName Ciclovia"
+                (gtfsId in prevRoute.festivoGtfsIds) && !isFestivoVariant(baseLongName) ->
+                    "$baseLongName Festivo"
+                else -> baseLongName
+            }
+
+            missingHeaders.add(
+                GtfsRouteHeader(
+                    id = gtfsId,
+                    shortName = prevRoute.shortName,
+                    longName = variantLongName,
+                    agencyId = prevRoute.agency.id,
+                ),
+            )
+        }
+    }
+
+    val patched = if (missingHeaders.isEmpty()) {
+        this
+    } else {
+        applyRouteIdPatch(
+            GtfsRouteIdPatch(
+                version = version,
+                routes = missingHeaders,
+            ),
+        ).index
+    }
+
+    if (!carryMissingRoutes || !isWithinCarryAgeDays(version, previousIndex.version, maxCarryAgeDays)) {
+        return patched
+    }
+
+    val knownRouteIds = HashSet<String>(patched.routeById.keys)
+    val knownGtfsIds  = HashSet<String>(patched.routeByGtfsId.keys)
+    val carriedRoutes = ArrayList<TransitRoute>()
+
+    previousIndex.routes.forEach { prevRoute ->
+        if (prevRoute.stops.isEmpty()) return@forEach
+        if (prevRoute.id in knownRouteIds) return@forEach
+        if (prevRoute.id in knownGtfsIds) return@forEach
+
+        val unresolvedGtfsIds = prevRoute.gtfsRouteIds.filterTo(LinkedHashSet()) { it !in knownGtfsIds }
+        if (unresolvedGtfsIds.isEmpty()) return@forEach
+
+        val carried = if (unresolvedGtfsIds.size == prevRoute.gtfsRouteIds.size) {
+            prevRoute
+        } else {
+            prevRoute.copy(
+                gtfsRouteIds = unresolvedGtfsIds,
+                cicloviaGtfsIds = prevRoute.cicloviaGtfsIds.filterTo(LinkedHashSet()) { it in unresolvedGtfsIds },
+                festivoGtfsIds = prevRoute.festivoGtfsIds.filterTo(LinkedHashSet()) { it in unresolvedGtfsIds },
+            )
+        }
+        carriedRoutes.add(carried)
+        knownRouteIds.add(carried.id)
+        knownGtfsIds.addAll(carried.gtfsRouteIds)
+    }
+
+    if (carriedRoutes.isEmpty()) return patched
+
+    val combinedRoutes = ArrayList<TransitRoute>(patched.routes.size + carriedRoutes.size).apply {
+        addAll(patched.routes)
+        addAll(carriedRoutes)
+        sortWith(TransitRouteIndex.ROUTE_COMPARATOR)
+    }
+
+    return TransitRouteIndex(
+        version = patched.version,
+        routes = combinedRoutes,
+        holidayDates = patched.holidayDates,
+        serviceMode = patched.serviceMode,
+    )
+}
+
+private fun isWithinCarryAgeDays(
+    currentVersion: String,
+    previousVersion: String,
+    maxDays: Int,
+): Boolean {
+    if (maxDays < 0) return false
+    val currDate = parseGtfsVersionDate(currentVersion) ?: return true
+    val prevDate = parseGtfsVersionDate(previousVersion) ?: return true
+    return abs(prevDate.daysUntil(currDate)) <= maxDays
+}
+
+private fun parseGtfsVersionDate(version: String): LocalDate? {
+    val num = extractComparableVersionNumber(version) ?: return null
+    val year  = num / 10_000
+    val month = (num / 100) % 100
+    val day   = num % 100
+    return runCatching { LocalDate(year, month, day) }.getOrNull()
 }
 
 private fun resolveTargetRouteIndex(

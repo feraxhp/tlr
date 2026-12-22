@@ -9,6 +9,9 @@ import kotlinx.serialization.json.Json
 
 import androidx.compose.runtime.Immutable
 
+import com.feraxhp.tlr.transit.sync.GtfsRouteHeader
+import com.feraxhp.tlr.transit.sync.GtfsRouteIdPatch
+import com.feraxhp.tlr.transit.sync.applyRouteIdPatch
 import tlr.sharedui.generated.resources.Res
 
 
@@ -347,11 +350,25 @@ fun parseTransitRouteIndexJson(rawJson: String): TransitRouteIndex {
     val payload    = gtfsJson.decodeFromString<CompactGtfsIndexDto>(rawJson)
     val mergedList = mergeScheduleVariants(payload.routes)
     val holidays   = BogotaTransitCalendar.parseHolidayDates(payload.holidays)
-    return TransitRouteIndex(
+    val baseIndex  = TransitRouteIndex(
         version = payload.version,
         routes = mergedList,
         holidayDates = holidays,
     )
+    if (payload.aliases.isEmpty()) return baseIndex
+
+    val aliasPatch = GtfsRouteIdPatch(
+        version = payload.version,
+        routes = payload.aliases.map { alias ->
+            GtfsRouteHeader(
+                id = alias.id,
+                shortName = alias.shortName,
+                longName = alias.longName,
+                agencyId = alias.agencyId,
+            )
+        },
+    )
+    return baseIndex.applyRouteIdPatch(aliasPatch).index
 }
 
 /**
@@ -711,6 +728,15 @@ private data class CompactGtfsIndexDto(
     val version: String = "",
     val holidays: List<String> = emptyList(),
     val routes: List<CompactGtfsRouteDto> = emptyList(),
+    val aliases: List<CompactGtfsAliasDto> = emptyList(),
+)
+
+@Serializable
+internal data class CompactGtfsAliasDto(
+    val id: String,
+    @SerialName("s") val shortName: String,
+    @SerialName("n") val longName: String = "",
+    @SerialName("a") val agencyId: Int = 3,
 )
 
 @Serializable

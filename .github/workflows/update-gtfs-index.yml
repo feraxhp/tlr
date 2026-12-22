@@ -13,11 +13,13 @@ on:
         default: false
         type: boolean
   schedule:
-    # Scheduled idempotent windows (COT = UTC-5). If already up to date, each run exits in ~4 s.
-    - cron: '30 9 * * *'  # 4:30 a. m. COT — primary daily run right after ~4:20 a. m. publish
-    - cron: '30 10 * * *' # 5:30 a. m. COT — scheduled retry #1 (late publish / transient outage)
-    - cron: '30 12 * * *' # 7:30 a. m. COT — scheduled retry #2 before morning commute peak
-    - cron: '0 18 * * *'  # 1:00 p. m. COT — midday recovery & same-day hotfix check
+    # Off-beat non-:00/:30 minutes to avoid GitHub Actions top-of-hour queue drops.
+    # Windows cover TransMilenio's 4:20–6:00 a. m. COT publish variance + retries (COT = UTC-5).
+    - cron: '47 9 * * *'  # 4:47 a. m. COT — primary early run
+    - cron: '13 11 * * *' # 6:13 a. m. COT — catches 5:35 a. m. late publishes & transient failures
+    - cron: '42 12 * * *' # 7:42 a. m. COT — morning retry before peak commute
+    - cron: '19 15 * * *' # 10:19 a. m. COT — mid-morning safety check
+    - cron: '28 18 * * *' # 1:28 p. m. COT — midday recovery & same-day hotfix check
 
 concurrency:
   group: pages
@@ -130,6 +132,8 @@ jobs:
 
       - name: ⬇️ Download TransMilenio GTFS
         if: steps.check.outputs.needs_update == 'true'
+        env:
+          REPO: ${{ github.repository }}
         run: |
           curl -fsSL \
             --retry 4 \
@@ -141,6 +145,18 @@ jobs:
             -o /tmp/GTFS.zip
           ls -lh /tmp/GTFS.zip
 
+          # Fetch previously published index (if present) to carry forward oscillating route_id aliases.
+          OWNER=$(echo "$REPO" | cut -d'/' -f1 | tr '[:upper:]' '[:lower:]')
+          REPO_NAME=$(echo "$REPO" | cut -d'/' -f2)
+          if curl -fsSL --retry 2 --connect-timeout 15 \
+            "https://${OWNER}.github.io/${REPO_NAME}/transit_gtfs_index.json?t=$(date +%s)" \
+            -o /tmp/prev_published_index.json; then
+            ls -lh /tmp/prev_published_index.json
+          else
+            rm -f /tmp/prev_published_index.json
+            echo "No previous published index found; seeding from bundled index only."
+          fi
+
       - name: ⚙️ Build compact GTFS index
         if: steps.check.outputs.needs_update == 'true'
         env:
@@ -150,10 +166,16 @@ jobs:
           mkdir -p /tmp/gtfs-pages
           touch /tmp/gtfs-pages/.nojekyll
 
+          MERGE_ARGS=(--merge-previous sharedUI/src/commonMain/composeResources/files/transit_gtfs_index.json)
+          if [ -f /tmp/prev_published_index.json ]; then
+            MERGE_ARGS+=(--merge-previous /tmp/prev_published_index.json)
+          fi
+
           python3 knowledge/scripts/build_gtfs_index.py \
             --gtfs /tmp/GTFS.zip \
             --out /tmp/gtfs-pages/transit_gtfs_index.json \
-            --version "$GTFS_VERSION"
+            --version "$GTFS_VERSION" \
+            "${MERGE_ARGS[@]}"
 
           python3 - <<'PY'
           import datetime
@@ -164,6 +186,7 @@ jobs:
           out_path = Path("/tmp/gtfs-pages/transit_gtfs_index.json")
           payload = json.loads(out_path.read_text(encoding="utf-8"))
           routes = payload.get("routes", [])
+          aliases = payload.get("aliases", [])
           holidays = payload.get("holidays", [])
 
           if len(routes) < 500:
@@ -175,6 +198,7 @@ jobs:
               "gtfsLastModified": os.environ["GTFS_LAST_MODIFIED"],
               "generatedAt": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
               "routeCount": len(routes),
+              "aliasesCount": len(aliases),
               "holidaysCount": len(holidays),
               "sizeBytes": out_path.stat().st_size,
           }
