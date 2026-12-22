@@ -19,23 +19,30 @@ import com.feraxhp.tlr.transit.decodePolyline
 import com.feraxhp.tlr.transit.distanceMeters
 
 
-const val MAX_BUSES_FOR_PREDICTION       = 3
+const val MAX_ROUTES_FOR_PREDICTION      = 3
 const val FRESHNESS_LIVE_MAX_SECONDS     = 20L
 const val FRESHNESS_RECENT_MAX_SECONDS   = 60L
 const val FRESHNESS_STALE_MAX_SECONDS    = 300L
 
-private const val METERS_PER_DEG_LAT             = 111_320.0
-private const val METERS_PER_DEG_LON_BOG         = 110_950.0
-private const val ROAD_SNAP_TOLERANCE_METERS     = 140.0
-private const val MIN_VELOCITY_SAMPLE_DT_SECONDS = 5L
-private const val MAX_VELOCITY_SAMPLE_DT_SECONDS = 180L
-private const val MAX_PLAUSIBLE_SPEED_MPS        = 28.0  // ~100 km/h urban upper sanity cap
-private const val MIN_MOVING_SPEED_MPS           = 0.8   // ~2.9 km/h threshold to predict motion
-private const val MIN_PREDICTED_OFFSET_METERS    = 4.0
-private const val MAX_PREDICTION_HORIZON_SECONDS = 45.0
-private const val MAX_PREDICTION_DISTANCE_METERS = 350.0
-private const val NEXT_STOP_PASS_MARGIN_METERS   = 18.0
-private const val MIN_MEASURED_ETA_SPEED_MPS     = 2.0
+private const val METERS_PER_DEG_LAT              = 111_320.0
+private const val METERS_PER_DEG_LON_BOG          = 110_950.0
+private const val ROAD_SNAP_TOLERANCE_METERS      = 140.0
+private const val LOCAL_SNAP_BACKTRACK_METERS     = 50.0
+private const val LOCAL_SNAP_MIN_LOOKAHEAD_METERS = 350.0
+private const val LOCAL_SNAP_CONFIDENT_METERS     = 60.0
+private const val LOCAL_SNAP_PREFERENCE_MARGIN    = 45.0
+private const val MIN_TRAVEL_BEARING_METERS       = 25.0
+private const val OPPOSITE_BEARING_THRESHOLD_DEG  = 105.0
+private const val OPPOSITE_BEARING_PENALTY_METERS = 120.0
+private const val MIN_VELOCITY_SAMPLE_DT_SECONDS  = 5L
+private const val MAX_VELOCITY_SAMPLE_DT_SECONDS  = 180L
+private const val MAX_PLAUSIBLE_SPEED_MPS         = 28.0  // ~100 km/h urban upper sanity cap
+private const val MIN_MOVING_SPEED_MPS            = 0.8   // ~2.9 km/h threshold to predict motion
+private const val MIN_PREDICTED_OFFSET_METERS     = 4.0
+private const val MAX_PREDICTION_HORIZON_SECONDS  = 45.0
+private const val MAX_PREDICTION_DISTANCE_METERS  = 350.0
+private const val NEXT_STOP_PASS_MARGIN_METERS    = 18.0
+private const val MIN_MEASURED_ETA_SPEED_MPS      = 2.0
 
 /**
  * Reliability tier of the latest official TransMilenio GTFS-Realtime snapshot.
@@ -178,8 +185,8 @@ private data class PolylineProjection(
  * 1. Road-snaps raw GPS reports onto the route's decoded street polyline (within 140 m).
  * 2. Infers along-route velocity and direction across consecutive official polls when
  *    TransMilenio leaves `speed` / `bearing` unset in `positions.pb`.
- * 3. Smoothly advances buses along curved street polylines ONLY when `<= 3` buses are
- *    visible; when `> 3` buses are tracked, strictly displays real road-snapped positions.
+ * 3. Smoothly advances buses along curved street polylines ONLY when `<= 3` unique routes
+ *    are tracked; when `> 3` routes are active, strictly displays real road-snapped positions.
  * 4. Computes next upcoming stop, remaining distance, ETA, schedule adherence (`delay`),
  *    and official feed freshness tier (`<20s`, `<60s`, `<5m`, `>=5m`).
  */
@@ -247,7 +254,14 @@ class LiveBusTracker {
                 (it.route.id == route.id) && (it.gtfsRouteId == raw.gtfsRouteId)
             }
             val reportTs   = if (raw.timestampSeconds > 0L) raw.timestampSeconds else snapshot.headerTimestampSeconds
-            val projection = projectOntoPolyline(raw.longitude, raw.latitude, polyline)
+            val projection = projectVehicleOntoPolyline(
+                pointLon = raw.longitude,
+                pointLat = raw.latitude,
+                polyline = polyline,
+                prev = prev,
+                reportTs = reportTs,
+                feedBearingDegrees = raw.bearingDegrees?.toDouble(),
+            )
             val isSnapped  = (projection != null) && (projection.perpDistanceMeters <= ROAD_SNAP_TOLERANCE_METERS)
 
             val certainLon = if (isSnapped) projection.lon else raw.longitude
@@ -258,10 +272,12 @@ class LiveBusTracker {
                 raw = raw,
                 prev = prev,
                 isSnapped = isSnapped,
+                projection = projection,
                 alongMeters = along,
                 certainLon = certainLon,
                 certainLat = certainLat,
                 reportTs = reportTs,
+                anchorSec = anchorSec,
             )
 
             val bearing = inferBearingDegrees(
@@ -272,6 +288,16 @@ class LiveBusTracker {
                 certainLon = certainLon,
                 certainLat = certainLat,
             )
+
+            val sampleAnchorSec = if (
+                (reportTs > 0L) &&
+                (reportTs.toDouble() <= anchorSec) &&
+                ((anchorSec - reportTs.toDouble()) <= MAX_PREDICTION_HORIZON_SECONDS)
+            ) {
+                reportTs.toDouble()
+            } else {
+                anchorSec
+            }
 
             val delay = resolveDelaySeconds(raw.vehicleId, raw.tripId, latestTripUpdates)
                 ?: prev?.delaySeconds
@@ -292,7 +318,7 @@ class LiveBusTracker {
                 isSnappedToRoute = isSnapped,
                 currentStopSequence = raw.currentStopSequence,
                 vehicleTimestampSeconds = reportTs,
-                predictionAnchorSeconds = anchorSec,
+                predictionAnchorSeconds = sampleAnchorSec,
                 delaySeconds = delay,
             )
             updated.add(sample)
@@ -337,7 +363,7 @@ class LiveBusTracker {
         }
 
         val matchingSamples   = activeSamples.filter { it.route.id in activeRouteIds }
-        val predictionEnabled = !isPaused && (matchingSamples.size <= MAX_BUSES_FOR_PREDICTION)
+        val predictionEnabled = !isPaused && (activeRouteIds.size <= MAX_ROUTES_FOR_PREDICTION)
         val nowSecondsDouble  = nowEpochMillis / 1000.0
         val nowEpochSeconds   = nowEpochMillis / 1000L
 
@@ -639,10 +665,12 @@ class LiveBusTracker {
         raw: GtfsRtVehiclePosition,
         prev: SnappedSample?,
         isSnapped: Boolean,
+        projection: PolylineProjection?,
         alongMeters: Double,
         certainLon: Double,
         certainLat: Double,
         reportTs: Long,
+        anchorSec: Double,
     ): Double? {
         val feedSpeed = raw.speedMetersPerSecond?.toDouble()
         if ((feedSpeed != null) && feedSpeed.isFinite() && (feedSpeed > 0.0) && (feedSpeed <= MAX_PLAUSIBLE_SPEED_MPS)) {
@@ -653,10 +681,18 @@ class LiveBusTracker {
 
         val dt = reportTs - prev.vehicleTimestampSeconds
         if (dt !in MIN_VELOCITY_SAMPLE_DT_SECONDS..MAX_VELOCITY_SAMPLE_DT_SECONDS) {
+            if ((dt == 0L) && (reportTs > 0L) && ((anchorSec - reportTs.toDouble()) > MAX_PREDICTION_HORIZON_SECONDS)) {
+                return null
+            }
             return prev.speedMetersPerSecond
         }
 
-        val movedMeters = if (isSnapped && prev.isSnappedToRoute) {
+        val sameCarriageway = isSnapped &&
+            prev.isSnappedToRoute &&
+            (projection != null) &&
+            (angularDifferenceDegrees(prev.bearingDegrees, projection.tangentBearingDegrees) <= OPPOSITE_BEARING_THRESHOLD_DEG)
+
+        val movedMeters = if (sameCarriageway) {
             alongMeters - prev.alongMeters
         } else {
             distanceMeters(prev.certainLon, prev.certainLat, certainLon, certainLat)
@@ -816,15 +852,76 @@ internal fun fallbackCruiseSpeedMps(agency: TransitAgency): Double = when (agenc
     else -> 5.0
 }
 
+private fun projectVehicleOntoPolyline(
+    pointLon: Double,
+    pointLat: Double,
+    polyline: IndexedRoutePolyline,
+    prev: SnappedSample?,
+    reportTs: Long,
+    feedBearingDegrees: Double?,
+): PolylineProjection? {
+    val validFeedBearing = feedBearingDegrees?.takeIf { it.isFinite() }?.let(::normalizeBearing)
+    val preferredBearing = validFeedBearing ?: prev?.let { previous ->
+        val moved = distanceMeters(previous.certainLon, previous.certainLat, pointLon, pointLat)
+        if (moved >= MIN_TRAVEL_BEARING_METERS) {
+            computeBearingDegrees(previous.certainLon, previous.certainLat, pointLon, pointLat)
+        } else {
+            null
+        }
+    }
+
+    val globalProj = projectOntoPolyline(
+        pointLon = pointLon,
+        pointLat = pointLat,
+        polyline = polyline,
+        preferredBearingDegrees = preferredBearing,
+    )
+    if ((prev == null) || !prev.isSnappedToRoute) return globalProj
+
+    if (
+        (preferredBearing != null) &&
+        (angularDifferenceDegrees(prev.bearingDegrees, preferredBearing) > OPPOSITE_BEARING_THRESHOLD_DEG)
+    ) {
+        return globalProj
+    }
+
+    val dt = reportTs - prev.vehicleTimestampSeconds
+    if ((dt < 0L) || (dt > MAX_VELOCITY_SAMPLE_DT_SECONDS)) return globalProj
+
+    val maxForward = ((dt.toDouble() * MAX_PLAUSIBLE_SPEED_MPS) + 120.0)
+        .coerceAtLeast(LOCAL_SNAP_MIN_LOOKAHEAD_METERS)
+    val minAlong   = (prev.alongMeters - LOCAL_SNAP_BACKTRACK_METERS).coerceAtLeast(0.0)
+    val maxAlong   = prev.alongMeters + maxForward
+
+    val localProj = projectOntoPolyline(
+        pointLon = pointLon,
+        pointLat = pointLat,
+        polyline = polyline,
+        minAlongMeters = minAlong,
+        maxAlongMeters = maxAlong,
+        preferredBearingDegrees = preferredBearing,
+    ) ?: return globalProj
+
+    val localWithinRoad = localProj.perpDistanceMeters <= ROAD_SNAP_TOLERANCE_METERS
+    val localConfident  = localProj.perpDistanceMeters <= LOCAL_SNAP_CONFIDENT_METERS
+    val localNearGlobal = (globalProj == null) ||
+        (localProj.perpDistanceMeters <= globalProj.perpDistanceMeters + LOCAL_SNAP_PREFERENCE_MARGIN)
+
+    return if (localWithinRoad && (localConfident || localNearGlobal)) localProj else globalProj
+}
+
 private fun projectOntoPolyline(
     pointLon: Double,
     pointLat: Double,
     polyline: IndexedRoutePolyline,
     minAlongMeters: Double = 0.0,
+    maxAlongMeters: Double = Double.POSITIVE_INFINITY,
+    preferredBearingDegrees: Double? = null,
 ): PolylineProjection? {
     val coords = polyline.coords
     if (coords.size < 2) return null
 
+    var bestScore   = Double.POSITIVE_INFINITY
     var bestDist    = Double.POSITIVE_INFINITY
     var bestLon     = pointLon
     var bestLat     = pointLat
@@ -832,6 +929,7 @@ private fun projectOntoPolyline(
     var bestBearing = 0.0
 
     for (i in 0 until coords.lastIndex) {
+        if (polyline.cumulativeMeters[i] - 1.0 > maxAlongMeters) break
         val segEndAlong = polyline.cumulativeMeters[i + 1]
         if (segEndAlong + 1.0 < minAlongMeters) continue
 
@@ -852,15 +950,26 @@ private fun projectOntoPolyline(
         val projLat  = aLat + ((bLat - aLat) * t)
         val segLen   = hypot(dx, dy)
         val along    = polyline.cumulativeMeters[i] + (segLen * t)
-        if (along + 1.0 < minAlongMeters) continue
+        if ((along + 1.0 < minAlongMeters) || (along - 1.0 > maxAlongMeters)) continue
 
-        val dist = distanceMeters(pointLon, pointLat, projLon, projLat)
-        if (dist < bestDist) {
+        val segBearing = computeBearingDegrees(aLon, aLat, bLon, bLat)
+        val dist       = distanceMeters(pointLon, pointLat, projLon, projLat)
+        val score      = if (
+            (preferredBearingDegrees != null) &&
+            (angularDifferenceDegrees(preferredBearingDegrees, segBearing) > OPPOSITE_BEARING_THRESHOLD_DEG)
+        ) {
+            dist + OPPOSITE_BEARING_PENALTY_METERS
+        } else {
+            dist
+        }
+
+        if (score < bestScore) {
+            bestScore   = score
             bestDist    = dist
             bestLon     = projLon
             bestLat     = projLat
             bestAlong   = along
-            bestBearing = computeBearingDegrees(aLon, aLat, bLon, bLat)
+            bestBearing = segBearing
         }
     }
 

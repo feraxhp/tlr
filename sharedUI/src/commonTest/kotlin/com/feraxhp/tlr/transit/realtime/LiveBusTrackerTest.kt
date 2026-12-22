@@ -130,15 +130,80 @@ class LiveBusTrackerTest {
     }
 
     @Test
-    fun disablesPredictionAndShowsOnlyRealPositionWhenMoreThanThreeBusesAreVisible() {
-        val (directory, index, route) = buildNorthboundCorridorFixture()
-        val tracker = LiveBusTracker()
+    fun keepsPredictionEnabledWithManyBusesAcrossUpToThreeUniqueRoutes() {
+        val (directory, _, baseRoute) = buildNorthboundCorridorFixture()
+        val routeK86 = baseRoute.copy(id = "route-k86", gtfsRouteIds = setOf("gtfs-k86"), shortName = "K86")
+        val route60  = baseRoute.copy(id = "route-60",  gtfsRouteIds = setOf("gtfs-60"),  shortName = "60")
+        val routeT25 = baseRoute.copy(id = "route-t25", gtfsRouteIds = setOf("gtfs-t25"), shortName = "T25")
+        val routes   = listOf(routeK86, route60, routeT25)
+        val routeIds = routes.mapTo(HashSet()) { it.id }
+        val index    = TransitRouteIndex(version = "test", routes = routes)
+        val tracker  = LiveBusTracker()
 
         fun pollAt(ts: Long, latOffset: Double) {
-            val vehicles = (1..4).map { idx ->
+            val vehicles = routes.flatMapIndexed { rIdx, route ->
+                (1..4).map { idx ->
+                    rawVehicle(
+                        vehicleId = "bus-${route.shortName}-$idx",
+                        gtfsRouteId = route.gtfsRouteIds.first(),
+                        lon = -74.0700,
+                        lat = 4.6010 + ((rIdx * 4 + idx) * 0.0005) + latOffset,
+                        ts = ts,
+                    )
+                }
+            }
+            tracker.ingestPositions(
+                snapshot = GtfsRtPositionsSnapshot(
+                    headerTimestampSeconds = ts,
+                    fetchedAtEpochMillis = ts * 1_000L,
+                    vehicles = vehicles,
+                ),
+                activeRouteIds = routeIds,
+                routeIndex = index,
+                directory = directory,
+            )
+        }
+
+        pollAt(ts = 1_000L, latOffset = 0.0)
+        pollAt(ts = 1_020L, latOffset = 0.0020)
+
+        val state = tracker.projectState(
+            activeRouteIds = routeIds,
+            nowEpochMillis = 1_030_000L,
+            directory = directory,
+            isLoading = false,
+            isRefreshing = false,
+            errorMessage = null,
+            selectedVehicleId = null,
+            isCustomServer = false,
+        )
+
+        assertTrue(state.predictionEnabled)
+        assertEquals(12, state.buses.size)
+        state.buses.forEach { bus ->
+            assertTrue(bus.isPredicted)
+            assertTrue(bus.displayLat > bus.certainLat)
+            assertTrue(bus.predictionTrailCoords.size >= 2)
+        }
+    }
+
+    @Test
+    fun disablesPredictionAndShowsOnlyRealPositionWhenMoreThanThreeUniqueRoutesAreTracked() {
+        val (directory, _, baseRoute) = buildNorthboundCorridorFixture()
+        val routeK86 = baseRoute.copy(id = "route-k86", gtfsRouteIds = setOf("gtfs-k86"), shortName = "K86")
+        val route60  = baseRoute.copy(id = "route-60",  gtfsRouteIds = setOf("gtfs-60"),  shortName = "60")
+        val routeT25 = baseRoute.copy(id = "route-t25", gtfsRouteIds = setOf("gtfs-t25"), shortName = "T25")
+        val routeB27 = baseRoute.copy(id = "route-b27", gtfsRouteIds = setOf("gtfs-b27"), shortName = "B27")
+        val routes   = listOf(routeK86, route60, routeT25, routeB27)
+        val routeIds = routes.mapTo(HashSet()) { it.id }
+        val index    = TransitRouteIndex(version = "test", routes = routes)
+        val tracker  = LiveBusTracker()
+
+        fun pollAt(ts: Long, latOffset: Double) {
+            val vehicles = routes.mapIndexed { idx, route ->
                 rawVehicle(
-                    vehicleId = "bus-$idx",
-                    gtfsRouteId = "gtfs-b75",
+                    vehicleId = "bus-${route.shortName}",
+                    gtfsRouteId = route.gtfsRouteIds.first(),
                     lon = -74.0700,
                     lat = 4.6010 + (idx * 0.0010) + latOffset,
                     ts = ts,
@@ -150,7 +215,7 @@ class LiveBusTrackerTest {
                     fetchedAtEpochMillis = ts * 1_000L,
                     vehicles = vehicles,
                 ),
-                activeRouteIds = setOf(route.id),
+                activeRouteIds = routeIds,
                 routeIndex = index,
                 directory = directory,
             )
@@ -160,7 +225,7 @@ class LiveBusTrackerTest {
         pollAt(ts = 1_020L, latOffset = 0.0020)
 
         val state = tracker.projectState(
-            activeRouteIds = setOf(route.id),
+            activeRouteIds = routeIds,
             nowEpochMillis = 1_030_000L,
             directory = directory,
             isLoading = false,
@@ -178,6 +243,177 @@ class LiveBusTrackerTest {
             assertEquals(bus.certainLat, bus.displayLat)
             assertTrue(bus.predictionTrailCoords.isEmpty())
         }
+    }
+
+    @Test
+    fun keepsForwardCarriagewayAndRecoversOppositeSnapOnBidirectionalCorridor() {
+        val stations = listOf(
+            tmStation(1, "Sur",   4.6000, -74.0700),
+            tmStation(2, "Norte", 4.6200, -74.0700),
+        )
+        val directory = TransitStopDirectory.build(stations, emptyList(), emptyList())
+        // Outbound northbound at lon=-74.0700, return southbound ~22 m west at lon=-74.0702.
+        val bidirectionalPolyline = encodePolyline(
+            listOf(
+                -74.0700 to 4.6000,
+                -74.0700 to 4.6200,
+                -74.0702 to 4.6200,
+                -74.0702 to 4.6000,
+            ),
+        )
+        val stops = listOf(
+            TransitRouteStop("tm:1", null),
+            TransitRouteStop("tm:2", null),
+        )
+        val route = TransitRoute(
+            id = "route-mk86",
+            gtfsRouteIds = setOf("gtfs-mk86"),
+            shortName = "MK86",
+            longName = "Bidirectional Corridor",
+            agency = TransitAgency.DUAL,
+            colorHex = "#E91E63",
+            stops = stops,
+            encodedPolyline = bidirectionalPolyline,
+            stopKeySet = setOf("tm:1", "tm:2"),
+            wagonByStopKey = emptyMap(),
+        )
+        val index   = TransitRouteIndex(version = "test", routes = listOf(route))
+        val tracker = LiveBusTracker()
+
+        // Poll 1: GPS drifts slightly closer to the southbound return carriageway (-74.0702)
+        // even though the bus is actually traveling north.
+        tracker.ingestPositions(
+            snapshot = GtfsRtPositionsSnapshot(
+                headerTimestampSeconds = 1_000L,
+                fetchedAtEpochMillis = 1_000_000L,
+                vehicles = listOf(rawVehicle("bus-mk", "gtfs-mk86", -74.0702, 4.6040, 1_000L)),
+            ),
+            activeRouteIds = setOf(route.id),
+            routeIndex = index,
+            directory = directory,
+        )
+
+        // Poll 2: bus advanced ~222 m north; GPS still slightly closer to southbound carriageway.
+        tracker.ingestPositions(
+            snapshot = GtfsRtPositionsSnapshot(
+                headerTimestampSeconds = 1_020L,
+                fetchedAtEpochMillis = 1_020_000L,
+                vehicles = listOf(rawVehicle("bus-mk", "gtfs-mk86", -74.07015, 4.6060, 1_020L)),
+            ),
+            activeRouteIds = setOf(route.id),
+            routeIndex = index,
+            directory = directory,
+        )
+
+        val stateAfterPoll2 = tracker.projectState(
+            activeRouteIds = setOf(route.id),
+            nowEpochMillis = 1_030_000L,
+            directory = directory,
+            isLoading = false,
+            isRefreshing = false,
+            errorMessage = null,
+            selectedVehicleId = null,
+            isCustomServer = false,
+        )
+        val busAfterPoll2 = stateAfterPoll2.buses.single()
+        assertTrue(busAfterPoll2.isSnappedToRoute)
+        assertTrue(busAfterPoll2.isPredicted)
+        assertTrue(busAfterPoll2.displayLat > busAfterPoll2.certainLat)
+        assertTrue(abs(busAfterPoll2.certainLon - (-74.0700)) < 0.00005)
+
+        // Poll 3: bus continues north with slight drift toward opposite carriageway; must stay northbound.
+        tracker.ingestPositions(
+            snapshot = GtfsRtPositionsSnapshot(
+                headerTimestampSeconds = 1_040L,
+                fetchedAtEpochMillis = 1_040_000L,
+                vehicles = listOf(rawVehicle("bus-mk", "gtfs-mk86", -74.07015, 4.6080, 1_040L)),
+            ),
+            activeRouteIds = setOf(route.id),
+            routeIndex = index,
+            directory = directory,
+        )
+
+        val stateAfterPoll3 = tracker.projectState(
+            activeRouteIds = setOf(route.id),
+            nowEpochMillis = 1_050_000L,
+            directory = directory,
+            isLoading = false,
+            isRefreshing = false,
+            errorMessage = null,
+            selectedVehicleId = null,
+            isCustomServer = false,
+        )
+        val busAfterPoll3 = stateAfterPoll3.buses.single()
+        assertTrue(busAfterPoll3.isPredicted)
+        assertTrue(busAfterPoll3.displayLat > busAfterPoll3.certainLat)
+        assertTrue(abs(busAfterPoll3.certainLon - (-74.0700)) < 0.00005)
+    }
+
+    @Test
+    fun anchorsPredictionToRecentVehicleReportTimestampWithoutResettingOnUnchangedPoll() {
+        val (directory, index, route) = buildNorthboundCorridorFixture()
+        val tracker = LiveBusTracker()
+
+        tracker.ingestPositions(
+            snapshot = GtfsRtPositionsSnapshot(
+                headerTimestampSeconds = 1_000L,
+                fetchedAtEpochMillis = 1_000_000L,
+                vehicles = listOf(rawVehicle("bus-1", "gtfs-b75", -74.0700, 4.6020, 990L)),
+            ),
+            activeRouteIds = setOf(route.id),
+            routeIndex = index,
+            directory = directory,
+        )
+        // Poll 2 arrives at header=1026s with a GPS fix taken at ts=1010s (16s earlier).
+        tracker.ingestPositions(
+            snapshot = GtfsRtPositionsSnapshot(
+                headerTimestampSeconds = 1_026L,
+                fetchedAtEpochMillis = 1_026_000L,
+                vehicles = listOf(rawVehicle("bus-1", "gtfs-b75", -74.0700, 4.6040, 1_010L)),
+            ),
+            activeRouteIds = setOf(route.id),
+            routeIndex = index,
+            directory = directory,
+        )
+
+        val stateRightAfterPoll2 = tracker.projectState(
+            activeRouteIds = setOf(route.id),
+            nowEpochMillis = 1_026_000L,
+            directory = directory,
+            isLoading = false,
+            isRefreshing = false,
+            errorMessage = null,
+            selectedVehicleId = null,
+            isCustomServer = false,
+        )
+        val busAfterPoll2 = stateRightAfterPoll2.buses.single()
+        assertTrue(busAfterPoll2.isPredicted)
+        assertTrue(busAfterPoll2.predictedOffsetMeters > 100.0)
+
+        // Poll 3 arrives 14s later (header=1040s) before the vehicle sends a newer GPS ping (ts still 1010s).
+        tracker.ingestPositions(
+            snapshot = GtfsRtPositionsSnapshot(
+                headerTimestampSeconds = 1_040L,
+                fetchedAtEpochMillis = 1_040_000L,
+                vehicles = listOf(rawVehicle("bus-1", "gtfs-b75", -74.0700, 4.6040, 1_010L)),
+            ),
+            activeRouteIds = setOf(route.id),
+            routeIndex = index,
+            directory = directory,
+        )
+        val stateAfterUnchangedPoll3 = tracker.projectState(
+            activeRouteIds = setOf(route.id),
+            nowEpochMillis = 1_040_000L,
+            directory = directory,
+            isLoading = false,
+            isRefreshing = false,
+            errorMessage = null,
+            selectedVehicleId = null,
+            isCustomServer = false,
+        )
+        val busAfterPoll3 = stateAfterUnchangedPoll3.buses.single()
+        assertTrue(busAfterPoll3.isPredicted)
+        assertTrue(busAfterPoll3.predictedOffsetMeters >= busAfterPoll2.predictedOffsetMeters)
     }
 
     @Test

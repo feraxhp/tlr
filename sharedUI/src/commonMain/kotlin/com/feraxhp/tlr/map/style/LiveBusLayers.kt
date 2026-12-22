@@ -38,9 +38,10 @@ import org.maplibre.compose.layers.LineLayer
 import com.feraxhp.tlr.transit.realtime.LiveBusGeoJsonBundle
 
 
-private const val LAYER_LIVE_BUS_APPROACHING_CASING    = "tlr_live_bus_approaching_casing"
-private const val LAYER_LIVE_BUS_APPROACHING_DASH      = "tlr_live_bus_approaching_dash"
-private const val LAYER_LIVE_BUS_PREDICTION_TRAIL      = "tlr_live_bus_prediction_trail"
+private const val LAYER_LIVE_BUS_APPROACHING_CASING      = "tlr_live_bus_approaching_casing"
+private const val LAYER_LIVE_BUS_APPROACHING_DASH        = "tlr_live_bus_approaching_dash"
+private const val LAYER_LIVE_BUS_PREDICTION_TRAIL_CASING = "tlr_live_bus_prediction_trail_casing"
+private const val LAYER_LIVE_BUS_PREDICTION_TRAIL        = "tlr_live_bus_prediction_trail"
 private const val LAYER_LIVE_BUS_CERTAIN_RING          = "tlr_live_bus_certain_ring"
 private const val LAYER_LIVE_BUS_CERTAIN_CORE          = "tlr_live_bus_certain_core"
 private const val LAYER_LIVE_BUS_SELECTED_HALO         = "tlr_live_bus_selected_halo"
@@ -103,7 +104,7 @@ val INTERACTIVE_LIVE_BUS_LAYER_IDS: Set<String> = setOf(
  *   white sticker halo + soft ground shadow (so red TransMilenio buses pop cleanly over red
  *   trunk corridors), articulated accordion waist, elevated two-tone roof, AC pods, side
  *   mirrors, glossy panoramic windshield, twin headlights, and rear taillights.
- * - Prediction mode (`<= 3` buses): translucent 3D bus connected by a dashed street trail
+ * - Prediction mode (`<= 3` unique routes): translucent 3D bus connected by a dashed street trail
  *   to a hollow GPS anchor ring marking the last 100% official position.
  */
 @Composable
@@ -232,10 +233,20 @@ fun LiveBusLayers(
 
     // 1. Dashed street path connecting the last 100% official point to the predicted bus.
     LineLayer(
+        id = LAYER_LIVE_BUS_PREDICTION_TRAIL_CASING,
+        source = trailsSource,
+        color = const(dotHaloColor),
+        opacity = const(0.85f),
+        width = const(5.6.dp),
+        cap = const(LineCap.Round),
+        dasharray = const(listOf(1.6f, 1.8f)),
+    )
+
+    LineLayer(
         id = LAYER_LIVE_BUS_PREDICTION_TRAIL,
         source = trailsSource,
         color = bodyColorExpr,
-        opacity = const(0.88f),
+        opacity = const(0.92f),
         width = const(3.6.dp),
         cap = const(LineCap.Round),
         dasharray = const(listOf(1.6f, 1.8f)),
