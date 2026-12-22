@@ -55,6 +55,28 @@ TM_ALIASES = {
 
 VERSION_RE = re.compile(r"(\d{4}[-_]?\d{2}[-_]?\d{2})")
 
+# Minimum gap (in minutes) between the latest arrival of one operating block and the
+# earliest departure of the next block to classify a route as having a split schedule
+# (e.g. peak-hour express routes like B27 operating 05:00-10:22 and 16:00-21:14).
+SPLIT_SCHEDULE_GAP_MINUTES = 60
+
+
+def merge_operating_intervals(
+    intervals: list[tuple[int, int]],
+    max_gap_minutes: int = SPLIT_SCHEDULE_GAP_MINUTES,
+) -> list[tuple[int, int]]:
+    """Merges overlapping or closely spaced (start, end) operating intervals into disjoint blocks."""
+    if not intervals:
+        return []
+    ordered = sorted(intervals)
+    merged: list[list[int]] = []
+    for lo, hi in ordered:
+        if (not merged) or (lo > (merged[-1][1] + max_gap_minutes)):
+            merged.append([lo, hi])
+        elif hi > merged[-1][1]:
+            merged[-1][1] = hi
+    return [(lo, hi) for lo, hi in merged]
+
 
 def norm_tm_id(raw: str) -> str:
     cleaned = raw.strip().lstrip("0") or "0"
@@ -290,26 +312,20 @@ def build_index(
 
         # Load frequency-based operating windows first (e.g. TransMiCable).
         # Trips present in frequencies.txt use template times in stop_times.txt.
-        route_windows: dict[tuple[str, str], list[int]] = {}
+        route_intervals: dict[tuple[str, str], list[tuple[int, int]]] = defaultdict(list)
         freq_trip_ids: set[str] = set()
 
-        def record_window(rid: str, buckets: tuple[str, ...], start_m: int | None, end_m: int | None) -> None:
+        def record_interval(rid: str, buckets: tuple[str, ...], start_m: int | None, end_m: int | None) -> None:
             if (start_m is None) and (end_m is None):
                 return
             lo = start_m if start_m is not None else end_m
             hi = end_m if end_m is not None else start_m
             if (lo is None) or (hi is None):
                 return
+            if hi < lo:
+                lo, hi = hi, lo
             for b in buckets:
-                key = (rid, b)
-                cur = route_windows.get(key)
-                if cur is None:
-                    route_windows[key] = [lo, hi]
-                else:
-                    if lo < cur[0]:
-                        cur[0] = lo
-                    if hi > cur[1]:
-                        cur[1] = hi
+                route_intervals[(rid, b)].append((lo, hi))
 
         if "frequencies.txt" in z.namelist():
             with io.TextIOWrapper(z.open("frequencies.txt"), encoding="utf-8-sig") as f:
@@ -320,7 +336,7 @@ def build_index(
                         continue
                     freq_trip_ids.add(tid)
                     rid, buckets = meta
-                    record_window(
+                    record_interval(
                         rid,
                         buckets,
                         parse_gtfs_minutes(row.get("start_time", "")),
@@ -332,8 +348,10 @@ def build_index(
             for rid, counts in route_shape_counts.items()
         }
 
-        # Pass 1 over stop_times.txt: count stops for primary-shape trips AND collect operating hours.
+        # Pass 1 over stop_times.txt: count stops for primary-shape trips AND collect per-trip
+        # [first_time, last_time] bounds so midday service gaps (split schedules) are preserved.
         trip_stop_counts: Counter = Counter()
+        trip_time_bounds: dict[str, list[int]] = {}
         with io.TextIOWrapper(z.open("stop_times.txt"), encoding="utf-8-sig") as f:
             header  = f.readline().strip().split(",")
             tid_idx = header.index("trip_id")
@@ -345,13 +363,29 @@ def build_index(
                 meta  = trip_to_route_shape.get(tid)
                 if meta is not None and meta[1] == best_shape_by_route.get(meta[0]):
                     trip_stop_counts[tid] += 1
-                if tid not in freq_trip_ids:
-                    sched_meta = trip_to_route_buckets.get(tid)
-                    if sched_meta is not None:
-                        rid, buckets = sched_meta
-                        dep_m = parse_gtfs_minutes(parts[dep_idx])
-                        arr_m = parse_gtfs_minutes(parts[arr_idx])
-                        record_window(rid, buckets, dep_m, arr_m)
+                if (tid not in freq_trip_ids) and (tid in trip_to_route_buckets):
+                    dep_m = parse_gtfs_minutes(parts[dep_idx])
+                    arr_m = parse_gtfs_minutes(parts[arr_idx])
+                    for m in (dep_m, arr_m):
+                        if m is None:
+                            continue
+                        bounds = trip_time_bounds.get(tid)
+                        if bounds is None:
+                            trip_time_bounds[tid] = [m, m]
+                        else:
+                            if m < bounds[0]:
+                                bounds[0] = m
+                            if m > bounds[1]:
+                                bounds[1] = m
+
+        for tid, (lo, hi) in trip_time_bounds.items():
+            rid, buckets = trip_to_route_buckets[tid]
+            record_interval(rid, buckets, lo, hi)
+
+        route_windows: dict[tuple[str, str], list[tuple[int, int]]] = {
+            key: merge_operating_intervals(ivs)
+            for key, ivs in route_intervals.items()
+        }
 
         # Pick the longest valid trip per route (avoiding short-turn pull-out trips)
         route_len_freq: dict[str, Counter] = defaultdict(Counter)
@@ -457,13 +491,20 @@ def build_index(
                 r_entry["g"] = poly
 
             sched_out: dict[str, list[int]] = {}
+            split_out: dict[str, list[int]] = {}
             for b in ("w", "s", "h"):
-                win = route_windows.get((rid, b))
-                if win is not None:
-                    sched_out[b] = win
+                blocks = route_windows.get((rid, b))
+                if blocks:
+                    # Keep `"h"` as a single [earliest, latest] envelope for older app versions,
+                    # and emit `"hs"` with flattened [s1, e1, s2, e2, ...] only for split days.
+                    sched_out[b] = [blocks[0][0], blocks[-1][1]]
+                    if len(blocks) > 1:
+                        split_out[b] = [m for lo, hi in blocks for m in (lo, hi)]
             if sched_out:
                 r_entry["h"] = sched_out
                 scheduled_routes += 1
+            if split_out:
+                r_entry["hs"] = split_out
 
             out_routes.append(r_entry)
             total_stops_refs += len(stops_out)

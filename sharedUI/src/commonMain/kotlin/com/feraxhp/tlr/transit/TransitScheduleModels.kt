@@ -80,44 +80,87 @@ data class TimeWindowMinutes(
     }
 }
 
+private const val SCHEDULE_GAP_MERGE_TOLERANCE_MINUTES = 60
+
 /**
  * Aggregated static operating schedule across weekday, Saturday, and Sunday/holiday calendars.
+ *
+ * Each day bucket holds one or more sorted, disjoint [TimeWindowMinutes] blocks so routes with
+ * split peak-hour schedules (e.g. `05:00-10:22` and `16:00-21:14` on `B27`) accurately report
+ * midday out-of-service windows while remaining compatible with single-window routes.
  */
 @Immutable
 data class RouteSchedule(
-    val weekday: TimeWindowMinutes?       = null,
-    val saturday: TimeWindowMinutes?      = null,
-    val sundayHoliday: TimeWindowMinutes? = null,
+    val weekdayWindows: List<TimeWindowMinutes>,
+    val saturdayWindows: List<TimeWindowMinutes>,
+    val sundayHolidayWindows: List<TimeWindowMinutes>,
 ) {
-    val isEmpty: Boolean
-        get() = (weekday == null) && (saturday == null) && (sundayHoliday == null)
+    constructor(
+        weekday: TimeWindowMinutes?       = null,
+        saturday: TimeWindowMinutes?      = null,
+        sundayHoliday: TimeWindowMinutes? = null,
+    ) : this(
+        weekdayWindows = listOfNotNull(weekday),
+        saturdayWindows = listOfNotNull(saturday),
+        sundayHolidayWindows = listOfNotNull(sundayHoliday),
+    )
 
-    fun windowFor(dayType: ServiceDayType): TimeWindowMinutes? = when (dayType) {
-        ServiceDayType.WEEKDAY        -> weekday
-        ServiceDayType.SATURDAY       -> saturday
-        ServiceDayType.SUNDAY_HOLIDAY -> sundayHoliday
+    val isEmpty: Boolean
+        get() = weekdayWindows.isEmpty() && saturdayWindows.isEmpty() && sundayHolidayWindows.isEmpty()
+
+    fun windowsFor(dayType: ServiceDayType): List<TimeWindowMinutes> = when (dayType) {
+        ServiceDayType.WEEKDAY        -> weekdayWindows
+        ServiceDayType.SATURDAY       -> saturdayWindows
+        ServiceDayType.SUNDAY_HOLIDAY -> sundayHolidayWindows
+    }
+
+    fun formatDayRange(dayType: ServiceDayType): String? {
+        val windows = windowsFor(dayType)
+        if (windows.isEmpty()) return null
+        return windows.joinToString(separator = "\n") { it.formatRange() }
     }
 
     fun merge(other: RouteSchedule): RouteSchedule {
         if (other.isEmpty) return this
         if (this.isEmpty) return other
         return RouteSchedule(
-            weekday = mergeNullable(weekday, other.weekday),
-            saturday = mergeNullable(saturday, other.saturday),
-            sundayHoliday = mergeNullable(sundayHoliday, other.sundayHoliday),
+            weekdayWindows = mergeWindows(weekdayWindows, other.weekdayWindows),
+            saturdayWindows = mergeWindows(saturdayWindows, other.saturdayWindows),
+            sundayHolidayWindows = mergeWindows(sundayHolidayWindows, other.sundayHolidayWindows),
         )
     }
 
     companion object {
-        val Empty = RouteSchedule()
+        val Empty = RouteSchedule(
+            weekdayWindows = emptyList(),
+            saturdayWindows = emptyList(),
+            sundayHolidayWindows = emptyList(),
+        )
 
-        private fun mergeNullable(
-            a: TimeWindowMinutes?,
-            b: TimeWindowMinutes?,
-        ): TimeWindowMinutes? = when {
-            a == null -> b
-            b == null -> a
-            else      -> a.merge(b)
+        fun normalizeWindows(windows: List<TimeWindowMinutes>): List<TimeWindowMinutes> {
+            if (windows.size <= 1) return windows
+            val sorted = windows.sortedWith(
+                compareBy(TimeWindowMinutes::startMinute, TimeWindowMinutes::endMinute),
+            )
+            val merged = ArrayList<TimeWindowMinutes>(sorted.size)
+            for (window in sorted) {
+                val last = merged.lastOrNull()
+                if ((last == null) || (window.startMinute > (last.endMinute + SCHEDULE_GAP_MERGE_TOLERANCE_MINUTES))) {
+                    merged.add(window)
+                } else {
+                    merged[merged.lastIndex] = last.merge(window)
+                }
+            }
+            return merged
+        }
+
+        private fun mergeWindows(
+            a: List<TimeWindowMinutes>,
+            b: List<TimeWindowMinutes>,
+        ): List<TimeWindowMinutes> = when {
+            a.isEmpty() -> normalizeWindows(b)
+            b.isEmpty() -> normalizeWindows(a)
+            else        -> normalizeWindows(a + b)
         }
     }
 }

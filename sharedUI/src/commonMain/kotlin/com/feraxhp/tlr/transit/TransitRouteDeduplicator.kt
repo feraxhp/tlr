@@ -357,7 +357,7 @@ private fun buildExactMergedRoute(variants: List<CompactGtfsRouteDto>): TransitR
     // Preserve schedules, variant classifications, secondary wagon hints, and distinct
     // polylines/stop lists (e.g. Ciclovía detours and Festivo variants).
     variants.forEach { variant ->
-        val variantSched = parseRouteSchedule(variant.schedule)
+        val variantSched = parseRouteSchedule(variant.schedule, variant.splitSchedule)
         val variantKind  = classifyVariantKind(variant.longName)
         mergedSchedule   = mergedSchedule.merge(variantSched)
 
@@ -515,19 +515,32 @@ private fun classifyVariantKind(longName: String): RouteVariantKind = when {
     else                        -> RouteVariantKind.REGULAR
 }
 
-private fun parseRouteSchedule(raw: Map<String, List<Int>>): RouteSchedule {
-    if (raw.isEmpty()) return RouteSchedule.Empty
-    fun parseBucket(key: String): TimeWindowMinutes? {
-        val pair = raw[key] ?: return null
-        if (pair.size < 2) return null
-        val start = pair[0]
-        val end   = pair[1]
-        return if (end >= start) TimeWindowMinutes(startMinute = start, endMinute = end) else null
+private fun parseRouteSchedule(
+    rawEnvelope: Map<String, List<Int>>,
+    rawSplit: Map<String, List<Int>> = emptyMap(),
+): RouteSchedule {
+    if (rawEnvelope.isEmpty() && rawSplit.isEmpty()) return RouteSchedule.Empty
+
+    fun parseBucket(key: String): List<TimeWindowMinutes> {
+        val encoded = rawSplit[key]?.takeIf { it.size >= 2 } ?: rawEnvelope[key] ?: return emptyList()
+        if (encoded.size < 2) return emptyList()
+        val parsed = ArrayList<TimeWindowMinutes>(encoded.size / 2)
+        var idx    = 0
+        while ((idx + 1) < encoded.size) {
+            val start = encoded[idx]
+            val end   = encoded[idx + 1]
+            if (end >= start) {
+                parsed.add(TimeWindowMinutes(startMinute = start, endMinute = end))
+            }
+            idx += 2
+        }
+        return RouteSchedule.normalizeWindows(parsed)
     }
+
     return RouteSchedule(
-        weekday = parseBucket(ServiceDayType.WEEKDAY.gtfsKey),
-        saturday = parseBucket(ServiceDayType.SATURDAY.gtfsKey),
-        sundayHoliday = parseBucket(ServiceDayType.SUNDAY_HOLIDAY.gtfsKey),
+        weekdayWindows = parseBucket(ServiceDayType.WEEKDAY.gtfsKey),
+        saturdayWindows = parseBucket(ServiceDayType.SATURDAY.gtfsKey),
+        sundayHolidayWindows = parseBucket(ServiceDayType.SUNDAY_HOLIDAY.gtfsKey),
     )
 }
 

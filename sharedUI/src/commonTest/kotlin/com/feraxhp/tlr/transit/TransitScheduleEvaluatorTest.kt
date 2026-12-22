@@ -211,4 +211,146 @@ class TransitScheduleEvaluatorTest {
         assertTrue(alertPreserved.affectedByCiclovia)
         assertFalse(alertPreserved.cicloviaStopsAffected)
     }
+
+    @Test
+    fun evaluatesSplitPeakHourScheduleWithMiddayOutOfServiceWindow() {
+        val b27 = sampleRoute(
+            id = "14080",
+            shortName = "B27",
+            schedule = RouteSchedule(
+                weekdayWindows = listOf(
+                    TimeWindowMinutes(startMinute = 5 * 60, endMinute = 10 * 60 + 22),
+                    TimeWindowMinutes(startMinute = 16 * 60, endMinute = 21 * 60 + 14),
+                ),
+                saturdayWindows = emptyList(),
+                sundayHolidayWindows = emptyList(),
+            ),
+        )
+
+        // Morning peak active (08:30) -> InService until 10:22 a. m.
+        val morningActive = TransitScheduleEvaluator.evaluate(
+            route = b27,
+            nowBogota = LocalDateTime(2026, 12, 22, 8, 30),
+        )
+        assertIs<RouteOperatingStatus.InService>(morningActive)
+        assertEquals(10 * 60 + 22, morningActive.closesAtMinute)
+
+        // Morning peak closing soon (10:05 -> 17 min left)
+        val morningClosing = TransitScheduleEvaluator.evaluate(
+            route = b27,
+            nowBogota = LocalDateTime(2026, 12, 22, 10, 5),
+        )
+        assertIs<RouteOperatingStatus.ClosingSoon>(morningClosing)
+        assertEquals(10 * 60 + 22, morningClosing.closesAtMinute)
+        assertFalse(morningClosing.isPastStaticClose)
+
+        // Midday shutdown (14:41, 0 live buses) -> OutOfService, reopens today at 4:00 p. m.
+        val middayOut = TransitScheduleEvaluator.evaluate(
+            route = b27,
+            nowBogota = LocalDateTime(2026, 12, 22, 14, 41),
+            activeLiveBusCount = 0,
+        )
+        assertIs<RouteOperatingStatus.OutOfService>(middayOut)
+        assertEquals("Hoy", middayOut.nextOpenDayLabel)
+        assertEquals(16 * 60, middayOut.nextOpenMinute)
+        assertEquals("Abre 4:00 p. m.", middayOut.badgeText)
+        assertEquals("Fuera de servicio · Abre hoy a las 4:00 p. m.", middayOut.detailText)
+
+        // Midday lingering bus right after morning shift (10:35, 1 live bus) -> ClosingSoon override
+        val middayLiveOverride = TransitScheduleEvaluator.evaluate(
+            route = b27,
+            nowBogota = LocalDateTime(2026, 12, 22, 10, 35),
+            activeLiveBusCount = 1,
+        )
+        assertIs<RouteOperatingStatus.ClosingSoon>(middayLiveOverride)
+        assertTrue(middayLiveOverride.isPastStaticClose)
+        assertEquals(10 * 60 + 22, middayLiveOverride.closesAtMinute)
+
+        // Evening peak active (17:30) -> InService until 9:14 p. m.
+        val eveningActive = TransitScheduleEvaluator.evaluate(
+            route = b27,
+            nowBogota = LocalDateTime(2026, 12, 22, 17, 30),
+        )
+        assertIs<RouteOperatingStatus.InService>(eveningActive)
+        assertEquals(21 * 60 + 14, eveningActive.closesAtMinute)
+
+        // After evening close (22:00 Tuesday) -> OutOfService, opens tomorrow at 5:00 a. m.
+        val nightClosed = TransitScheduleEvaluator.evaluate(
+            route = b27,
+            nowBogota = LocalDateTime(2026, 12, 22, 22, 0),
+        )
+        assertIs<RouteOperatingStatus.OutOfService>(nightClosed)
+        assertEquals("mañana", nightClosed.nextOpenDayLabel)
+        assertEquals(5 * 60, nightClosed.nextOpenMinute)
+        assertEquals("Abre 5:00 a. m.", nightClosed.badgeText)
+
+        assertEquals(
+            "5:00 a. m. – 10:22 a. m.\n4:00 p. m. – 9:14 p. m.",
+            b27.schedule.formatDayRange(ServiceDayType.WEEKDAY),
+        )
+    }
+
+    @Test
+    fun parsesSplitScheduleJsonAndUnionsCicloviaSundayGapWhenDeduplicated() {
+        val rawJson = """
+            {
+              "version": "20261222",
+              "holidays": [],
+              "routes": [
+                {
+                  "id": "14080",
+                  "s": "B27",
+                  "n": "Portal Norte",
+                  "a": 1,
+                  "c": "#67B42F",
+                  "p": ["tm:2304", "tm:2000"],
+                  "h": {"w": [300, 1274]},
+                  "hs": {"w": [300, 622, 960, 1274]}
+                },
+                {
+                  "id": "14102",
+                  "s": "M86",
+                  "n": "M86 Fundacion Santa Fe",
+                  "a": 6,
+                  "c": "#8D2C87",
+                  "p": ["tm:100", "tm:200", "tm:300"],
+                  "h": {"h": [270, 1319]},
+                  "hs": {"h": [270, 447, 828, 1319]}
+                },
+                {
+                  "id": "13821",
+                  "s": "M86",
+                  "n": "M86 Fundacion Santa Fe Ciclovia",
+                  "a": 6,
+                  "c": "#8D2C87",
+                  "p": ["tm:100", "tm:250", "tm:300"],
+                  "h": {"h": [390, 871]}
+                }
+              ]
+            }
+        """.trimIndent()
+
+        val index = parseTransitRouteIndexJson(rawJson)
+
+        val b27 = index.routes.first { it.shortName == "B27" }
+        assertEquals(
+            listOf(
+                TimeWindowMinutes(startMinute = 300, endMinute = 622),
+                TimeWindowMinutes(startMinute = 960, endMinute = 1274),
+            ),
+            b27.schedule.windowsFor(ServiceDayType.WEEKDAY),
+        )
+
+        // Regular M86 split around Ciclovía (04:30-07:27 + 13:48-21:59) + Ciclovía (06:30-14:31)
+        // must union into one continuous Sunday window (04:30-21:59), while preserving cicloviaSchedule.
+        val m86 = index.routes.first { it.shortName == "M86" }
+        assertEquals(
+            listOf(TimeWindowMinutes(startMinute = 270, endMinute = 1319)),
+            m86.schedule.windowsFor(ServiceDayType.SUNDAY_HOLIDAY),
+        )
+        assertEquals(
+            listOf(TimeWindowMinutes(startMinute = 390, endMinute = 871)),
+            m86.cicloviaSchedule?.windowsFor(ServiceDayType.SUNDAY_HOLIDAY),
+        )
+    }
 }

@@ -42,6 +42,7 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -549,9 +550,9 @@ internal fun RouteScheduleCard(
 
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     ServiceDayType.entries.forEach { dayType ->
-                        val window = route.schedule.windowFor(dayType)
+                        val formattedRange = route.schedule.formatDayRange(dayType)
                         Row(
-                            verticalAlignment = Alignment.CenterVertically,
+                            verticalAlignment = Alignment.Top,
                             horizontalArrangement = Arrangement.SpaceBetween,
                             modifier = Modifier.fillMaxWidth(),
                         ) {
@@ -561,10 +562,11 @@ internal fun RouteScheduleCard(
                                 color = colorScheme.onSurfaceVariant,
                             )
                             Text(
-                                text = window?.formatRange() ?: "Sin servicio",
+                                text = formattedRange ?: "Sin servicio",
                                 style = MaterialTheme.typography.bodySmall,
-                                fontWeight = if (window != null) FontWeight.Medium else FontWeight.Normal,
-                                color = if (window != null) {
+                                fontWeight = if (formattedRange != null) FontWeight.Medium else FontWeight.Normal,
+                                textAlign = TextAlign.End,
+                                color = if (formattedRange != null) {
                                     colorScheme.onSurface
                                 } else {
                                     colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
@@ -573,11 +575,11 @@ internal fun RouteScheduleCard(
                         }
                     }
 
-                    val cicloviaWin = route.cicloviaSchedule?.sundayHoliday
-                    if (cicloviaWin != null) {
+                    val cicloviaRange = route.cicloviaSchedule?.formatDayRange(ServiceDayType.SUNDAY_HOLIDAY)
+                    if (cicloviaRange != null) {
                         Spacer(modifier = Modifier.height(2.dp))
                         Row(
-                            verticalAlignment = Alignment.CenterVertically,
+                            verticalAlignment = Alignment.Top,
                             horizontalArrangement = Arrangement.SpaceBetween,
                             modifier = Modifier.fillMaxWidth(),
                         ) {
@@ -599,9 +601,10 @@ internal fun RouteScheduleCard(
                                 )
                             }
                             Text(
-                                text = cicloviaWin.formatRange(),
+                                text = cicloviaRange,
                                 style = MaterialTheme.typography.bodySmall,
                                 fontWeight = FontWeight.Medium,
+                                textAlign = TextAlign.End,
                                 color = cicloviaRole.color,
                             )
                         }

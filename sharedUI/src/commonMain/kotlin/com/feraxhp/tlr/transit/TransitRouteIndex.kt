@@ -749,4 +749,5 @@ internal data class CompactGtfsRouteDto(
     @SerialName("p") val stops: List<String> = emptyList(),
     @SerialName("g") val polyline: String = "",
     @SerialName("h") val schedule: Map<String, List<Int>> = emptyMap(),
+    @SerialName("hs") val splitSchedule: Map<String, List<Int>> = emptyMap(),
 )

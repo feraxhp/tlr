@@ -33,38 +33,40 @@ object TransitScheduleEvaluator {
 
         // 1. Check post-midnight carry-over from yesterday's operating shift (e.g. 24:39 -> 00:39).
         val prevDayType = BogotaTransitCalendar.serviceDayType(yesterday, gtfsHolidays)
-        val prevWindow  = schedule.windowFor(prevDayType)
-        if ((prevWindow != null) && prevWindow.containsPostMidnightFromPreviousDay(minute)) {
-            val remaining = (prevWindow.endMinute - MINUTES_PER_DAY) - minute
+        val prevWindows = schedule.windowsFor(prevDayType)
+        val prevActive  = prevWindows.lastOrNull { it.containsPostMidnightFromPreviousDay(minute) }
+        if (prevActive != null) {
+            val remaining = (prevActive.endMinute - MINUTES_PER_DAY) - minute
             return if (remaining <= CLOSING_SOON_THRESHOLD_MINUTES) {
                 RouteOperatingStatus.ClosingSoon(
-                    closesAtMinute = prevWindow.endMinute,
+                    closesAtMinute = prevActive.endMinute,
                     isPastStaticClose = false,
                     liveBusCount = activeLiveBusCount,
                 )
             } else {
                 RouteOperatingStatus.InService(
-                    closesAtMinute = prevWindow.endMinute,
-                    window = prevWindow,
+                    closesAtMinute = prevActive.endMinute,
+                    window = prevActive,
                 )
             }
         }
 
-        // 2. Check today's operating window.
-        val todayType   = BogotaTransitCalendar.serviceDayType(today, gtfsHolidays)
-        val todayWindow = schedule.windowFor(todayType)
-        if ((todayWindow != null) && todayWindow.contains(minute)) {
-            val remaining = todayWindow.endMinute - minute
+        // 2. Check today's operating windows (supporting split peak-hour shifts).
+        val todayType    = BogotaTransitCalendar.serviceDayType(today, gtfsHolidays)
+        val todayWindows = schedule.windowsFor(todayType)
+        val todayActive  = todayWindows.firstOrNull { it.contains(minute) }
+        if (todayActive != null) {
+            val remaining = todayActive.endMinute - minute
             return if (remaining <= CLOSING_SOON_THRESHOLD_MINUTES) {
                 RouteOperatingStatus.ClosingSoon(
-                    closesAtMinute = todayWindow.endMinute,
+                    closesAtMinute = todayActive.endMinute,
                     isPastStaticClose = false,
                     liveBusCount = activeLiveBusCount,
                 )
             } else {
                 RouteOperatingStatus.InService(
-                    closesAtMinute = todayWindow.endMinute,
-                    window = todayWindow,
+                    closesAtMinute = todayActive.endMinute,
+                    window = todayActive,
                 )
             }
         }
@@ -72,7 +74,10 @@ object TransitScheduleEvaluator {
         // 3. Live-bus override: if static schedule says closed but GTFS-RT still reports live
         //    vehicles on this route, classify as last buses closing soon instead of out of service.
         if (activeLiveBusCount > 0) {
-            val referenceClose = todayWindow?.endMinute ?: prevWindow?.endMinute ?: minute
+            val referenceClose = todayWindows.lastOrNull { it.endMinute < minute }?.endMinute
+                ?: prevWindows.lastOrNull()?.endMinute
+                ?: todayWindows.lastOrNull()?.endMinute
+                ?: minute
             return RouteOperatingStatus.ClosingSoon(
                 closesAtMinute = referenceClose,
                 isPastStaticClose = true,
@@ -80,12 +85,14 @@ object TransitScheduleEvaluator {
             )
         }
 
-        // 4. Out of service: find the next upcoming opening window within the next 7 days.
-        if ((todayWindow != null) && (minute < todayWindow.startMinute)) {
-            val openTime = formatMinutesAmPm(todayWindow.startMinute)
+        // 4. Out of service: find the next upcoming opening window today (before first shift
+        //    or during a midday split-schedule gap) or within the next 7 days.
+        val nextTodayWindow = todayWindows.firstOrNull { minute < it.startMinute }
+        if (nextTodayWindow != null) {
+            val openTime = formatMinutesAmPm(nextTodayWindow.startMinute)
             return RouteOperatingStatus.OutOfService(
                 nextOpenDayLabel = "Hoy",
-                nextOpenMinute = todayWindow.startMinute,
+                nextOpenMinute = nextTodayWindow.startMinute,
                 badgeText = "Abre $openTime",
                 detailText = "Fuera de servicio · Abre hoy a las $openTime",
             )
@@ -95,7 +102,7 @@ object TransitScheduleEvaluator {
         for (offset in 1..7) {
             val candidateDate = today.plus(offset, DateTimeUnit.DAY)
             val candDayType   = BogotaTransitCalendar.serviceDayType(candidateDate, gtfsHolidays)
-            val candWindow    = schedule.windowFor(candDayType) ?: continue
+            val candWindow    = schedule.windowsFor(candDayType).firstOrNull() ?: continue
             val openTime      = formatMinutesAmPm(candWindow.startMinute)
 
             val (shortDay, fullDay) = if (candidateDate == tomorrow) {
