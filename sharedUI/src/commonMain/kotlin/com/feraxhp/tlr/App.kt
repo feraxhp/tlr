@@ -63,7 +63,7 @@ import com.feraxhp.tlr.navigation.entries.historyEntry
 import com.feraxhp.tlr.navigation.entries.homeEntry
 import com.feraxhp.tlr.navigation.entries.mapEntry
 import com.feraxhp.tlr.ui.components.NfcCard
-import com.feraxhp.tlr.navigation.lastSettingsPopWasPredictive
+import com.feraxhp.tlr.navigation.computeSettingsBarPopTimings
 import com.feraxhp.tlr.navigation.Screens.Home
 import com.feraxhp.tlr.navigation.Screens
 import com.feraxhp.tlr.viewModel.LocalReadVM
@@ -135,6 +135,10 @@ fun App(
                 entry<Screens.Error> { Text("¿Te perdiste?") }
             }
 
+            val settingsBarTimings = remember(showFloatingBar, isSettingsBarTransition) {
+                computeSettingsBarPopTimings()
+            }
+
             // Rendered above Navigator so MapScreen rises underneath while the bar fades downward,
             // and softly fades in/out in place as the circular gear button morphs into SettingsScreen.
             AnimatedVisibility(
@@ -143,7 +147,7 @@ fun App(
                     fadeIn(
                         animationSpec = tween(
                             durationMillis = 150,
-                            delayMillis = if (lastSettingsPopWasPredictive) 40 else 230,
+                            delayMillis = settingsBarTimings.fadeInDelayMs,
                             easing = FastOutSlowInEasing,
                         ),
                     )
@@ -190,7 +194,7 @@ fun App(
                     FloatingNavBar(
                         selectedTab = selectedTab,
                         settingsBounceKey = if (isSettingsBarTransition) settingsBounceKey else 0,
-                        settingsBounceDelayMs = if (lastSettingsPopWasPredictive) 130 else 340,
+                        settingsBounceDelayMs = settingsBarTimings.bounceDelayMs,
                         onHomeClick = {},
                         onMapClick = {
                             if (backStack.lastOrNull() != Screens.Map) {

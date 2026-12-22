@@ -2,7 +2,6 @@ package com.feraxhp.tlr.navigation
 
 import androidx.navigationevent.compose.LocalNavigationEventDispatcherOwner
 import androidx.navigationevent.NavigationEventTransitionState
-import androidx.navigationevent.NavigationEvent
 import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.CubicBezierEasing
@@ -37,7 +36,6 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.util.lerp as lerpFloat
 import androidx.compose.material.icons.Icons
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
@@ -78,11 +76,24 @@ private val CollapseCornerEasing = FastOutSlowInEasing
 private val settledSettingsKeys = mutableSetOf<NavKey>()
 
 /**
- * Records whether the most recent Settings dismissal was driven by a Predictive Back swipe
- * so the floating navigation bar can fade back in sooner upon gesture commit.
+ * Records the latest Predictive Back gesture progress (`0f` for standard non-predictive pops)
+ * so the floating navigation bar can synchronize its fade-in and landing bounce with the
+ * actual remaining commit duration of the collapsing circle.
  */
-internal var lastSettingsPopWasPredictive: Boolean = false
-    private set
+private var lastSettingsPredictiveProgress: Float = 0f
+
+internal data class SettingsBarPopTimings(
+    val fadeInDelayMs: Int,
+    val bounceDelayMs: Int,
+)
+
+internal fun computeSettingsBarPopTimings(): SettingsBarPopTimings {
+    val remainingMs = ((1f - lastSettingsPredictiveProgress.coerceIn(0f, 1f)) * SETTINGS_POP_MS).toInt()
+    return SettingsBarPopTimings(
+        fadeInDelayMs = (remainingMs - 160).coerceIn(30, 240),
+        bounceDelayMs = (remainingMs - 55).coerceIn(45, 345),
+    )
+}
 
 private data class MorphGeometry(
     val left: Float,
@@ -147,7 +158,6 @@ private fun computeScreenToCircleMorph(
     containerHeight: Float,
     originCenter: Offset,
     originDiameterPx: Float,
-    swipeOffsetX: Float,
 ): MorphGeometry {
     val clampedP     = p.coerceIn(0f, 1f)
     val safeDiameter = originDiameterPx.coerceAtLeast(1f)
@@ -155,7 +165,7 @@ private fun computeScreenToCircleMorph(
     val safeX        = if (originCenter.x > 0f) originCenter.x else (containerWidth - halfStart)
     val safeY        = if (originCenter.y > 0f) originCenter.y else (containerHeight - halfStart)
 
-    // Detach immediately on light Predictive Back drags, then converge into a true circle.
+    // Detach immediately on light Predictive Back drags, then converge dead-center into the gear button.
     val widthCurve  = CollapseWidthEasing.transform(clampedP)
     val aspectCurve = CollapseAspectEasing.transform((clampedP / 0.85f).coerceIn(0f, 1f))
 
@@ -163,10 +173,8 @@ private fun computeScreenToCircleMorph(
     val circleH  = currentW.coerceAtMost(containerHeight)
     val currentH = lerpFloat(containerHeight, circleH, aspectCurve)
 
-    // Follow swipe direction subtly mid-drag, then land dead-center on the circular gear button.
-    val edgeDrift = swipeOffsetX * (clampedP * (1f - clampedP) * 4f)
-    val targetCx  = lerpFloat(containerWidth * 0.5f, safeX, widthCurve) + edgeDrift
-    val targetCy  = lerpFloat(containerHeight * 0.5f, safeY, aspectCurve)
+    val targetCx = lerpFloat(containerWidth * 0.5f, safeX, widthCurve)
+    val targetCy = lerpFloat(containerHeight * 0.5f, safeY, aspectCurve)
 
     val maxLeft = (containerWidth - currentW).coerceAtLeast(0f)
     val maxTop  = (containerHeight - currentH).coerceAtLeast(0f)
@@ -320,7 +328,6 @@ fun SettingsTransformContainer(
     val alreadySettled = remember(navKey) { navKey in settledSettingsKeys }
     val hasChildAbove  = backStack.indexOf(navKey).let { idx -> (idx >= 0) && (idx < backStack.lastIndex) }
     var containerSize  by remember { mutableStateOf(IntSize.Zero) }
-    val activeEdge     = remember(navKey) { mutableIntStateOf(NavigationEvent.EDGE_NONE) }
 
     val morphProgress by navTransition.animateFloat(
         transitionSpec = {
@@ -349,17 +356,13 @@ fun SettingsTransformContainer(
     val t         = morphProgress.coerceIn(0f, 1f)
     val isSettled = (t >= 0.999f) && !isExiting
 
-    // Track swipe edge & gesture provenance for subtle directional pull and bar fade timing.
+    // Track live Predictive Back progress so the floating nav bar times its fade-in and
+    // landing bounce to the actual remaining commit duration.
     val currentGesture = gestureState
     if ((currentGesture is NavigationEventTransitionState.InProgress) && (backStack.lastOrNull() == navKey)) {
-        val edge = currentGesture.latestEvent.swipeEdge
-        if (edge != NavigationEvent.EDGE_NONE) {
-            activeEdge.intValue = edge
-        }
-        lastSettingsPopWasPredictive = true
+        lastSettingsPredictiveProgress = currentGesture.latestEvent.progress.coerceIn(0f, 1f)
     } else if (isSettled) {
-        activeEdge.intValue = NavigationEvent.EDGE_NONE
-        lastSettingsPopWasPredictive = false
+        lastSettingsPredictiveProgress = 0f
     }
 
     // Remember settled Settings entries so popping ThemeSettings skips the gear-button morph,
@@ -408,11 +411,6 @@ fun SettingsTransformContainer(
                 }
 
                 val safeDiameter = originSizePx.coerceAtLeast(64.dp.toPx())
-                val swipeOffsetPx = when (activeEdge.intValue) {
-                    NavigationEvent.EDGE_LEFT  -> 24.dp.toPx()
-                    NavigationEvent.EDGE_RIGHT -> -24.dp.toPx()
-                    else                       -> 0f
-                }
                 val geom = if (isExiting) {
                     computeScreenToCircleMorph(
                         p = exitP,
@@ -420,7 +418,6 @@ fun SettingsTransformContainer(
                         containerHeight = size.height,
                         originCenter = originCenter,
                         originDiameterPx = safeDiameter,
-                        swipeOffsetX = swipeOffsetPx,
                     )
                 } else {
                     computeCircleToScreenMorph(
@@ -495,11 +492,6 @@ fun SettingsTransformContainer(
                     .size(24.dp)
                     .graphicsLayer {
                         val safeDiameter = originSizePx.coerceAtLeast(64.dp.toPx())
-                        val swipeOffsetPx = when (activeEdge.intValue) {
-                            NavigationEvent.EDGE_LEFT  -> 24.dp.toPx()
-                            NavigationEvent.EDGE_RIGHT -> -24.dp.toPx()
-                            else                       -> 0f
-                        }
                         val geom = if (isExiting) {
                             computeScreenToCircleMorph(
                                 p = exitP,
@@ -507,7 +499,6 @@ fun SettingsTransformContainer(
                                 containerHeight = containerSize.height.toFloat(),
                                 originCenter = originCenter,
                                 originDiameterPx = safeDiameter,
-                                swipeOffsetX = swipeOffsetPx,
                             )
                         } else {
                             computeCircleToScreenMorph(
